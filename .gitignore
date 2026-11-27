@@ -1,0 +1,12 @@
+node_modules/
+dist/
+
+# Tool state lives inside the media folder it manages, never in the repo.
+.vdc/
+
+# Local config a user makes while trying the tool.
+vdc.config.json
+
+*.log
+.DS_Store
+Thumbs.db
