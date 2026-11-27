@@ -1,0 +1,330 @@
+// Local HTTP server: the interface, the media stream and the actions.
+//
+// Security posture for a tool that deletes files on demand:
+//   - bound to the loopback interface only
+//   - every path resolved through the containment guard
+//   - mutating requests need a per-launch token in a custom header, which makes
+//     the browser preflight them and blocks a random website from POSTing here
+//   - nothing is destroyed by one click: delete moves to a trash folder
+import { randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveInside, UnsafePathError } from "./paths.mjs";
+import { statePaths } from "./inventory.mjs";
+import { memberPath, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
+
+const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
+
+const MIME = new Map([
+  [".mp4", "video/mp4"],
+  [".m4v", "video/mp4"],
+  [".mov", "video/quicktime"],
+  [".webm", "video/webm"],
+  [".mkv", "video/x-matroska"],
+  [".avi", "video/x-msvideo"],
+  [".html", "text/html; charset=utf-8"],
+  [".js", "text/javascript; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+]);
+
+const json = (response, status, body) => {
+  const payload = JSON.stringify(body);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(payload),
+    "cache-control": "no-store",
+  });
+  response.end(payload);
+};
+
+const fail = (response, status, code, message) => json(response, status, { error: { code, message } });
+
+function statsOf(state) {
+  const groups = state.groups.length;
+  const files = state.groups.reduce((sum, group) => sum + group.members.length, 0);
+  const trashed = state.trash.length;
+  const trashedBytes = state.trash.reduce((sum, entry) => sum + (entry.size ?? 0), 0);
+  const reviewBytes = state.groups.reduce(
+    (sum, group) => sum + group.members.reduce((inner, member) => inner + (member.size ?? 0), 0),
+    0,
+  );
+  return { groups, files, trashed, trashedBytes, reviewBytes };
+}
+
+/** Serves a file with byte-range support so seeking works on huge videos. */
+async function streamFile(request, response, path) {
+  let info;
+  try {
+    info = await stat(path);
+  } catch {
+    return fail(response, 404, "not_found", "file not found");
+  }
+  const type = MIME.get(extname(path).toLowerCase()) ?? "application/octet-stream";
+  const range = request.headers.range;
+
+  if (!range) {
+    response.writeHead(200, {
+      "content-type": type,
+      "content-length": info.size,
+      "accept-ranges": "bytes",
+      "cache-control": "no-store",
+    });
+    createReadStream(path).pipe(response);
+    return;
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+  if (match === null) {
+    response.writeHead(416, { "content-range": `bytes */${info.size}` });
+    response.end();
+    return;
+  }
+  const start = match[1] === "" ? null : Number(match[1]);
+  const end = match[2] === "" ? null : Number(match[2]);
+
+  let first;
+  let last;
+  if (start === null && end !== null) {
+    // suffix range: the last N bytes
+    first = Math.max(0, info.size - end);
+    last = info.size - 1;
+  } else {
+    first = start ?? 0;
+    last = end === null ? info.size - 1 : Math.min(end, info.size - 1);
+  }
+  if (Number.isNaN(first) || Number.isNaN(last) || first > last || first >= info.size) {
+    response.writeHead(416, { "content-range": `bytes */${info.size}` });
+    response.end();
+    return;
+  }
+
+  response.writeHead(206, {
+    "content-type": type,
+    "content-length": last - first + 1,
+    "content-range": `bytes ${first}-${last}/${info.size}`,
+    "accept-ranges": "bytes",
+    "cache-control": "no-store",
+  });
+  createReadStream(path, { start: first, end: last }).pipe(response);
+}
+
+async function readJsonBody(request, limit = 64 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error("body too large"), { code: "BODY_TOO_LARGE" });
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
+  const token = randomBytes(24).toString("hex");
+  const paths = statePaths(root);
+
+  const server = createServer(async (request, response) => {
+    // A request line such as "//api/state" is parsed as a protocol-relative
+    // URL (host "api"), which would silently drop the real route. Collapsing
+    // the leading slashes keeps routing predictable.
+    const requestUrl = (request.url ?? "/").replace(/^\/+/, "/");
+    const url = new URL(requestUrl, `http://${host}`);
+    const route = url.pathname;
+
+    try {
+      // ---------------------------------------------------------------- static
+      if (request.method === "GET" && (route === "/" || route === "/index.html")) {
+        const template = await readFile(join(WEB_DIR, "index.html"), "utf8");
+        const html = template.replace("__VDC_TOKEN__", token);
+        response.writeHead(200, { "content-type": MIME.get(".html"), "cache-control": "no-store" });
+        response.end(html);
+        return;
+      }
+      if (request.method === "GET" && (route === "/app.js" || route === "/styles.css")) {
+        const file = join(WEB_DIR, route.slice(1));
+        const body = await readFile(file);
+        response.writeHead(200, { "content-type": MIME.get(extname(file)), "cache-control": "no-store" });
+        response.end(body);
+        return;
+      }
+
+      // ------------------------------------------------------------------- api
+      if (route === "/api/state" && request.method === "GET") {
+        const state = await readState(root);
+        return json(response, 200, { root, stats: statsOf(state), groups: state.groups, trash: state.trash });
+      }
+
+      // ------------------------------------------------------------- media out
+      if (route.startsWith("/media/") && request.method === "GET") {
+        const relative = decodeURIComponent(route.slice("/media/".length));
+        const target = resolveInside(paths.review, relative);
+        return streamFile(request, response, target);
+      }
+
+      if (route.startsWith("/api/") && request.method === "POST") {
+        if (request.headers["x-vdc-token"] !== token) {
+          return fail(response, 403, "bad_token", "missing or invalid action token");
+        }
+
+        // --------------------------------------------------------------- delete
+        if (route === "/api/delete") {
+          const body = await readJsonBody(request);
+          const state = await readState(root);
+          const group = state.groups.find((entry) => entry.id === body.groupId);
+          if (!group) return fail(response, 404, "no_group", `unknown group ${body.groupId}`);
+          const member = group.members.find((entry) => entry.name === body.name);
+          if (!member) return fail(response, 404, "no_member", `unknown member ${body.name}`);
+
+          const from = memberPath(root, group, member);
+          if (!existsSync(from)) return fail(response, 409, "gone", "the file is no longer there");
+          const to = trashPath(root, group.id, member.name);
+          await mkdir(join(paths.trash, group.id), { recursive: true });
+          await rename(from, to);
+
+          const entry = {
+            groupId: group.id,
+            name: member.name,
+            size: member.size,
+            mtimeMs: member.mtimeMs,
+            duration: member.duration,
+            width: member.width,
+            height: member.height,
+            returnedToReview: false,
+            deletedAt: new Date().toISOString(),
+          };
+          state.trash.push(entry);
+          group.members = group.members.filter((candidate) => candidate.name !== member.name);
+
+          let settled = null;
+          if (group.members.length === 1) {
+            settled = await settleGroup(root, state, group);
+            const survivor = state.trash[state.trash.length - 1];
+            // The survivor left the review folder: undo must put it back where
+            // it is, which is now the media root.
+            for (const other of state.trash) {
+              if (settled && other.groupId === settled.groupId) other.returnedToReview = false;
+            }
+            void survivor;
+          } else if (group.members.length === 0) {
+            state.groups = state.groups.filter((candidate) => candidate.id !== group.id);
+          }
+
+          state.updatedAt = new Date().toISOString();
+          await writeState(root, state);
+          return json(response, 200, { removed: member.name, settled, stats: statsOf(state), groups: state.groups });
+        }
+
+        // ----------------------------------------------------------------- undo
+        if (route === "/api/undo") {
+          const body = await readJsonBody(request);
+          const state = await readState(root);
+          const index = state.trash.findIndex((entry) => entry.groupId === body.groupId && entry.name === body.name);
+          if (index === -1) return fail(response, 404, "no_trash_entry", "that file is not in the trash");
+          const entry = state.trash[index];
+          const from = trashPath(root, entry.groupId, entry.name);
+
+          let group = state.groups.find((candidate) => candidate.id === entry.groupId);
+          if (group) {
+            const to = join(paths.review, group.id, entry.name);
+            await mkdir(join(paths.review, group.id), { recursive: true });
+            await rename(from, to);
+            group.members.push({
+              name: entry.name,
+              size: entry.size,
+              mtimeMs: entry.mtimeMs,
+              duration: entry.duration,
+              width: entry.width,
+              height: entry.height,
+              location: "review",
+            });
+          } else {
+            // The group closed; the file goes back to the media folder instead
+            // of resurrecting a review folder nobody is looking at.
+            const to = join(root, entry.name);
+            if (existsSync(to)) return fail(response, 409, "occupied", "a file with that name is already in the media folder");
+            await rename(from, to);
+          }
+
+          state.trash.splice(index, 1);
+          state.updatedAt = new Date().toISOString();
+          await writeState(root, state);
+          return json(response, 200, { restored: entry.name, stats: statsOf(state), groups: state.groups });
+        }
+
+        // ---------------------------------------------------------- empty trash
+        if (route === "/api/empty-trash") {
+          const state = await readState(root);
+          let freed = 0;
+          let removed = 0;
+          for (const entry of state.trash) {
+            const target = trashPath(root, entry.groupId, entry.name);
+            try {
+              await rm(target, { force: true });
+              freed += entry.size ?? 0;
+              removed += 1;
+            } catch {
+              // a locked file stays in the trash and stays listed
+            }
+          }
+          state.trash = state.trash.filter((entry) => existsSync(trashPath(root, entry.groupId, entry.name)));
+          await rm(paths.trash, { recursive: true, force: true }).catch(() => {});
+          state.updatedAt = new Date().toISOString();
+          await writeState(root, state);
+          return json(response, 200, { removed, freed, stats: statsOf(state) });
+        }
+
+        // ---------------------------------------------------------- save report
+        if (route === "/api/report") {
+          const state = await readState(root);
+          const lines = [
+            `video-duplicate-cleaner report`,
+            `root: ${root}`,
+            `generated: ${new Date().toISOString()}`,
+            "",
+            `groups: ${state.groups.length}`,
+            `files under review: ${state.groups.reduce((sum, group) => sum + group.members.length, 0)}`,
+            `files in trash: ${state.trash.length}`,
+            "",
+          ];
+          for (const group of state.groups) {
+            lines.push(`${group.id} — ${group.kind} — suggested: ${group.suggestion}`);
+            lines.push(`  ${group.evidence}`);
+            for (const member of group.members) {
+              lines.push(`    ${member.name}  ${typeof member.size === "number" ? (member.size / 1024 ** 2).toFixed(1) + " MB" : "?"}`);
+            }
+            lines.push("");
+          }
+          const target = join(paths.base, "report.txt");
+          await mkdir(paths.base, { recursive: true });
+          await writeFile(target, lines.join("\n"));
+          return json(response, 200, { path: target });
+        }
+      }
+
+      return fail(response, 404, "not_found", `no route ${request.method} ${route}`);
+    } catch (error) {
+      if (error instanceof UnsafePathError) return fail(response, 400, "unsafe_path", error.message);
+      if (error.code === "BODY_TOO_LARGE") return fail(response, 413, "body_too_large", "request body is too large");
+      return fail(response, 500, "internal", error.message);
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, resolve);
+  });
+
+  const address = server.address();
+  return {
+    server,
+    port: address.port,
+    host,
+    url: `http://${host}:${address.port}/`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
