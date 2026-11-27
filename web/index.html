@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="vdc-token" content="__VDC_TOKEN__" />
+    <title>Video Duplicate Cleaner</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="bar-main">
+        <h1>Video Duplicate Cleaner</h1>
+        <p class="root" id="root"></p>
+      </div>
+      <div class="counters" id="counters"></div>
+    </header>
+
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
+      <select id="kind">
+        <option value="">All groups</option>
+        <option value="identical">Identical only</option>
+        <option value="near">Near duplicates only</option>
+      </select>
+      <button id="empty-trash" class="danger" type="button">Empty trash</button>
+    </div>
+
+    <main id="groups" class="groups"></main>
+    <p id="empty" class="empty hidden">Nothing to review. Run the analyzer again, or empty the trash.</p>
+
+    <div id="toast" class="toast hidden">
+      <span id="toast-text"></span>
+      <button id="toast-undo" type="button">Undo</button>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
