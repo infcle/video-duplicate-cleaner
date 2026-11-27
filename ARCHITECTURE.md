@@ -76,6 +76,11 @@ one file of rendering and event wiring.
 4. `state.json` is the single source of truth. Restarting loses nothing, and the
    file is plain JSON you can read.
 
+The active folder is **session state, not a startup argument**. `vdc serve` may
+start with none; `POST /api/open` sets it, and everything afterwards resolves
+against it. Recent folders live in `~/.vdc/config.json` (overridable with
+`VDC_CONFIG_DIR`), never inside the media folder.
+
 The analysis is a **pure function of the filesystem**, and the interface is a
 **pure function of the state**. That split is why the destructive part is small
 and reviewable.
@@ -85,6 +90,7 @@ and reviewable.
 | File | Responsibility | Touches your files |
 | --- | --- | --- |
 | `src/cli.mjs` | Argument parsing, command dispatch, progress output | no |
+| `src/config.mjs` | Recent folders and picker starting points | no |
 | `src/dedup.mjs` | The three criteria, graded possibilities, duration clusters | reads |
 | `src/mp4.mjs` | ISO base media parsing: `mvhd` duration, `tkhd` resolution | reads |
 | `src/inventory.mjs` | Root listing, state paths, small range reads | reads |
@@ -142,7 +148,12 @@ Served on loopback only. JSON in, JSON out.
 | --- | --- | --- |
 | `GET` | `/` | The page, with the action token injected |
 | `GET` | `/app.js`, `/styles.css` | Static assets |
+| `GET` | `/api/session` | Active folder, recent folders, starting points, scan state |
+| `GET` | `/api/browse?path=` | Sub-folders of a path, with a video count each |
 | `GET` | `/api/state` | Groups, trash and counters |
+| `GET` | `/api/scan` | Progress of the running or last scan |
+| `POST` | `/api/open` | `{path}` — make a folder the active one |
+| `POST` | `/api/scan` | Start an analysis of the active folder, in the background |
 | `GET` | `/media/<groupId>/<name>` | The video, with byte-range support |
 | `POST` | `/api/delete` | `{groupId, name, permanent?}` |
 | `POST` | `/api/undo` | `{groupId, name}` |
@@ -172,6 +183,7 @@ The tool deletes files, so the default posture assumes a mistake is possible.
 | Reachable from the network | Binds `127.0.0.1` only |
 | Path traversal | Every request path resolved against the root; `..`, absolute paths and out-of-root symlinks refused (`paths.mjs`) |
 | Another website driving the API | Mutating requests require a per-launch token in `x-vdc-token`; the custom header forces a preflight the server never answers |
+| Browsing becoming writing | The picker may list anywhere the account can read — that is what choosing a folder means — but every mutation is resolved against the active folder only |
 | Accidental destruction | Delete defaults to a trash folder with Undo; permanent delete needs an explicit `permanent: true` **and** a browser confirmation naming the file and its size |
 | Unreadable file silently grouped | Probe failures produce `duration: null`; the file is listed, never grouped |
 | Partial download treated as whole | The box walk stops at the first inconsistent box |
@@ -201,6 +213,15 @@ Rules the code enforces, and the reasons they exist:
 ### Requirements
 
 Node.js 22.19 or newer. Nothing else.
+
+### Start without arguments
+
+```bash
+vdc serve
+```
+
+Opens the interface with no folder chosen; the menu bar lets you browse to one
+and press **Scan folder**.
 
 ### Get it
 

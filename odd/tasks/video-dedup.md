@@ -44,6 +44,16 @@ S20. Undo is offered only for a trash deletion. The interface never shows an und
 
 S21. The project documents its architecture, its language and runtime, and how to run it, in the repository itself, and that documentation is kept current with the code.
 
+S22. The interface has a menu bar with the active folder, a way to choose a different folder, and a way to start a scan, so the folder can be picked without restarting the server.
+
+S23. The server can start without a folder. In that case the interface opens in picker mode and asks for one.
+
+S24. The folders used before are remembered and offered as a shortcut.
+
+S25. A scan started from the interface reports its progress until it finishes, and the groups appear without a reload.
+
+S26. Browsing may list directories the operating system lets the user read, because that is what choosing a folder means. Every mutation stays confined to the active folder: a browse path is never a write target.
+
 ## Tasks
 
 | ID | Spec | Route | Commit |
@@ -57,6 +67,7 @@ S21. The project documents its architecture, its language and runtime, and how t
 | T7 | S14, S15, S16, S17 | inline | N-way groups, duration criterion, graded candidate possibilities |
 | T8 | S18-S20 | inline | permanent delete alongside trash, separate freed counter |
 | T9 | S21 | inline | ARCHITECTURE.md plus run instructions in the README |
+| T10 | S22-S26 | inline | folder menu, directory browser, in-place scan with progress |
 
 ## Log
 
@@ -69,3 +80,7 @@ L3 (user decisions): project path `G:\Centralizado\video-dedup`; repository name
 L4 (user, verbatim): "tambein ese programa debe analizar si existe mas de una posibilidad, ya que puede que hay ams de un video, tambien analiza el tiempo ya que pued e ser otra alternativa"
 
 L5 (user, verbatim): "quisiera tener la opcion de elimar definitiamente o enviar a la papelera, y tambien en el codigo que estamos usando, la arquitectura , el lenguaje y como levantar el proyecto"
+
+L6 (user, verbatim): "no se ve responsivo mas que todo las letras al achivcar la pantalla, correijamos eso" / "y que el reproductor este en mute"
+
+L7 (user, verbatim): "quisiera tambien que este proyecto le agreges un menu, y donde corramos o selecionemos un path para asi indicar donde debe realizar las verificaciones"

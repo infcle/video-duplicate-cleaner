@@ -66,8 +66,13 @@ The scan reads box headers only, so a 4 GB file costs a handful of small reads.
 ### 2. Review and delete
 
 ```bash
-vdc serve /path/to/videos
+vdc serve                 # start empty and pick the folder in the interface
+vdc serve /path/to/videos # or name it up front
 ```
+
+The menu bar holds the active folder, a folder picker (with recent folders and
+your drives) and a **Scan folder** button, so you can change what you are
+reviewing without restarting the server. Nothing is scanned until you ask.
 
 Open the URL it prints. For each group you get:
 
@@ -80,6 +85,7 @@ Open the URL it prints. For each group you get:
   for confirmation
 - **live counters** — groups left, files left, bytes in review, bytes in trash,
   bytes freed for good
+- **muted by default** — you are comparing footage, not listening to it
 
 When a group drops to a single copy, that copy returns to your media folder
 automatically and the group leaves the list. You never leave a file stranded in
@@ -103,6 +109,9 @@ This tool deletes files, so the defaults assume a mistake will happen.
 - **Loopback only.** The server binds to `127.0.0.1`, never to a network address.
 - **Path containment.** Every path a request names is resolved against the media
   root; `..`, absolute paths and symlinks that point outside are refused.
+- **Browsing is not writing.** The picker may list any folder your account can
+  read, because that is what choosing a folder means. Every mutation stays
+  confined to the folder you selected.
 - **Action token.** Mutating requests need a per-launch token in a custom header.
   A random website you have open cannot POST to your local server, because the
   custom header forces a preflight the server never answers.
@@ -135,7 +144,7 @@ keep it while you are deciding.
 npm test
 ```
 
-33 tests cover the container parser, the grouping rules, the path guard and the
+47 tests cover the container parser, the grouping rules, the path guard and the
 HTTP layer, including byte-range responses, permanent delete, and the refusal of
 unauthenticated mutations. Tests build their own synthetic media fixtures, so nothing depends on
 real footage.

@@ -11,10 +11,23 @@
     <header class="bar">
       <div class="bar-main">
         <h1>Video Duplicate Cleaner</h1>
-        <p class="root" id="root"></p>
+        <p class="root" id="root">No folder selected</p>
       </div>
       <div class="counters" id="counters"></div>
     </header>
+
+    <nav class="menu" id="menu">
+      <button id="folder-button" class="folder-button" type="button" title="Choose the folder to review">
+        <span class="menu-label">Folder</span>
+        <span id="folder-name" class="menu-value">Choose…</span>
+        <span class="chevron" aria-hidden="true">▾</span>
+      </button>
+      <button id="scan-button" type="button" class="primary" disabled>Scan folder</button>
+      <div class="scan-status" id="scan-status" hidden>
+        <div class="scan-bar"><div class="scan-fill" id="scan-fill"></div></div>
+        <span id="scan-text"></span>
+      </div>
+    </nav>
 
     <div class="toolbar">
       <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
@@ -27,11 +40,38 @@
     </div>
 
     <main id="groups" class="groups"></main>
-    <p id="empty" class="empty hidden">Nothing to review. Run the analyzer again, or empty the trash.</p>
+    <p id="empty" class="empty">Choose a folder to begin. Nothing is scanned until you ask.</p>
 
     <div id="toast" class="toast hidden">
       <span id="toast-text"></span>
       <button id="toast-undo" type="button">Undo</button>
+    </div>
+
+    <div id="picker" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="picker-title">Choose a folder</h2>
+          <button id="picker-close" type="button" title="Close">✕</button>
+        </div>
+
+        <div class="recent-wrap">
+          <p class="section-label">Recent</p>
+          <div class="chips" id="picker-recent"></div>
+        </div>
+
+        <div class="path-row">
+          <button id="picker-up" type="button" title="Parent folder">↑</button>
+          <input id="picker-path" type="text" spellcheck="false" placeholder="Type or paste a folder path" />
+          <button id="picker-go" type="button">Go</button>
+        </div>
+
+        <ul class="dir-list" id="picker-list"></ul>
+
+        <div class="modal-foot">
+          <span class="picker-note" id="picker-note"></span>
+          <button id="picker-select" type="button" class="primary">Use this folder</button>
+        </div>
+      </div>
     </div>
 
     <script src="/app.js"></script>

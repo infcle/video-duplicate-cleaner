@@ -2,7 +2,7 @@
 // Command line entry point.
 //
 //   vdc organize <media-root> [--dry-run]   scan and move duplicates into review folders
-//   vdc serve    <media-root> [--port N]    open the review interface
+//   vdc serve    [media-root] [--port N]    open the review interface
 //   vdc status   <media-root>               print what is currently under review
 //   vdc report   <media-root>               write a text report next to the state
 //   vdc adopt    <media-root> [--apply]     take over an existing _duplicados review layout
@@ -40,7 +40,7 @@ function parseArgs(argv) {
 const usage = `video-duplicate-cleaner
 
   vdc organize <media-root> [--dry-run]   scan and move duplicates into review folders
-  vdc serve    <media-root> [--port N]    open the review interface
+  vdc serve    [media-root] [--port N]    open the review interface (folder optional)
   vdc status   <media-root>               print what is currently under review
   vdc report   <media-root>               write a text report
   vdc adopt    <media-root> [--apply]     take over an existing _duplicados review layout
@@ -91,17 +91,22 @@ async function commandOrganize(root, flags) {
   return 0;
 }
 
-async function commandServe(root, flags) {
+async function commandServe(rootOrNull, flags) {
   const port = Number(flags.get("port") ?? 0);
   const host = String(flags.get("host") ?? "127.0.0.1");
-  const state = await readState(root);
-  if (state.groups.length === 0) {
-    console.log(`No review groups in ${root}.`);
-    console.log(`Run: vdc organize ${root}`);
-    return 1;
+  const instance = await startServer({ root: rootOrNull, port, host });
+
+  if (rootOrNull === null) {
+    console.log("No folder chosen yet — pick one in the interface.");
+  } else {
+    const state = await readState(rootOrNull);
+    if (state.groups.length === 0) {
+      console.log(`No review groups in ${rootOrNull} yet: press "Scan folder" in the interface.`);
+    } else {
+      console.log(`Reviewing ${state.groups.length} groups from ${rootOrNull}`);
+    }
   }
-  const instance = await startServer({ root, port, host });
-  console.log(`Reviewing ${state.groups.length} groups from ${root}`);
+
   console.log(`Open ${instance.url}`);
   console.log("Press Ctrl+C to stop.");
   const shutdown = async () => {
@@ -182,14 +187,15 @@ async function main() {
     console.log(usage);
     return 0;
   }
-  if (target === undefined) {
+  if (target === undefined && command !== "serve") {
     console.error("A media root is required.\n");
     console.log(usage);
     return 2;
   }
 
-  const root = resolve(target);
-  if (!existsSync(root)) {
+  // `serve` may start with no folder: the interface then asks for one.
+  const root = target === undefined ? null : resolve(target);
+  if (root !== null && !existsSync(root)) {
     console.error(`No such directory: ${root}`);
     return 2;
   }

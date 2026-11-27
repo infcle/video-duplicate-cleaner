@@ -2,20 +2,24 @@
 //
 // Security posture for a tool that deletes files on demand:
 //   - bound to the loopback interface only
-//   - every path resolved through the containment guard
+//   - every mutation is confined to the active folder, whatever was browsed
 //   - mutating requests need a per-launch token in a custom header, which makes
 //     the browser preflight them and blocks a random website from POSTing here
 //   - nothing is destroyed by one click: delete moves to a trash folder
+//
+// The active folder is session state, not a startup argument, so the interface
+// can offer a picker and a rescan without restarting the process.
 import { randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { rememberRoot, readConfig, startingPoints } from "./config.mjs";
+import { analyze } from "./dedup.mjs";
+import { statePaths, VIDEO_EXTENSIONS } from "./inventory.mjs";
+import { memberPath, organize, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
 import { resolveInside, UnsafePathError } from "./paths.mjs";
-import { statePaths } from "./inventory.mjs";
-import { memberPath, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 
@@ -89,8 +93,7 @@ async function streamFile(request, response, path) {
   let first;
   let last;
   if (start === null && end !== null) {
-    // suffix range: the last N bytes
-    first = Math.max(0, info.size - end);
+    first = Math.max(0, info.size - end); // suffix range: the last N bytes
     last = info.size - 1;
   } else {
     first = start ?? 0;
@@ -124,9 +127,107 @@ async function readJsonBody(request, limit = 64 * 1024) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
+/** Directories under `path` plus how many videos each one holds directly. */
+async function browseDirectory(path) {
+  const entries = await readdir(path, { withFileTypes: true });
+  const directories = [];
+  let videosHere = 0;
+  for (const entry of entries) {
+    if (entry.isFile()) {
+      const dot = entry.name.lastIndexOf(".");
+      if (dot !== -1 && VIDEO_EXTENSIONS.has(entry.name.slice(dot).toLowerCase())) videosHere += 1;
+      continue;
+    }
+    if (!entry.isDirectory()) continue;
+    const child = join(path, entry.name);
+    let videos = 0;
+    try {
+      const inner = await readdir(child, { withFileTypes: true });
+      for (const item of inner) {
+        if (!item.isFile()) continue;
+        const dot = item.name.lastIndexOf(".");
+        if (dot !== -1 && VIDEO_EXTENSIONS.has(item.name.slice(dot).toLowerCase())) videos += 1;
+      }
+    } catch {
+      videos = 0; // unreadable subfolder: listed, but claims nothing
+    }
+    directories.push({ name: entry.name, path: child, videos });
+  }
+  directories.sort((a, b) => b.videos - a.videos || a.name.localeCompare(b.name));
+  const parent = dirname(path);
+  return {
+    path,
+    parent: parent === path ? null : parent,
+    videosHere,
+    entries: directories,
+  };
+}
+
+export async function startServer({ root = null, port = 0, host = "127.0.0.1" } = {}) {
   const token = randomBytes(24).toString("hex");
-  const paths = statePaths(root);
+  const session = { root: root === null ? null : resolve(root) };
+
+  // One scan at a time; the interface polls this while it runs.
+  const scan = {
+    running: false,
+    phase: null,
+    done: 0,
+    total: 0,
+    root: null,
+    startedAt: null,
+    finishedAt: null,
+    groups: 0,
+    error: null,
+  };
+
+  const paths = () => statePaths(session.root);
+  const requireRoot = () => {
+    if (session.root === null) {
+      const error = new Error("no active folder yet");
+      error.code = "NO_ROOT";
+      throw error;
+    }
+    return session.root;
+  };
+
+  async function runScan(target) {
+    scan.running = true;
+    scan.phase = "scan";
+    scan.done = 0;
+    scan.total = 1;
+    scan.root = target;
+    scan.startedAt = new Date().toISOString();
+    scan.finishedAt = null;
+    scan.error = null;
+    scan.groups = 0;
+    try {
+      const analysis = await analyze(
+        target,
+        {},
+        ({ phase, done, total }) => {
+          scan.phase = phase;
+          scan.done = done;
+          scan.total = total;
+        },
+      );
+      await organize(target, analysis, {
+        apply: true,
+        onProgress: ({ phase, done, total }) => {
+          scan.phase = phase;
+          scan.done = done;
+          scan.total = total;
+        },
+      });
+      scan.groups = analysis.groups.length;
+      scan.phase = "done";
+    } catch (error) {
+      scan.error = error.message;
+      scan.phase = "error";
+    } finally {
+      scan.running = false;
+      scan.finishedAt = new Date().toISOString();
+    }
+  }
 
   const server = createServer(async (request, response) => {
     // A request line such as "//api/state" is parsed as a protocol-relative
@@ -153,16 +254,48 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
         return;
       }
 
-      // ------------------------------------------------------------------- api
+      // ------------------------------------------------------- session / folder
+      if (route === "/api/session" && request.method === "GET") {
+        const config = await readConfig();
+        return json(response, 200, {
+          root: session.root,
+          recentRoots: config.recentRoots,
+          startingPoints: startingPoints(),
+          scan,
+        });
+      }
+
+      if (route === "/api/browse" && request.method === "GET") {
+        const target = url.searchParams.get("path");
+        const base = target === null || target === "" ? startingPoints()[0].path : resolve(target);
+        let info;
+        try {
+          info = statSync(base);
+        } catch {
+          return fail(response, 404, "not_found", `no such folder: ${base}`);
+        }
+        if (!info.isDirectory()) return fail(response, 400, "not_a_directory", `${base} is not a folder`);
+        return json(response, 200, await browseDirectory(base));
+      }
+
+      // ---------------------------------------------------------------- api
       if (route === "/api/state" && request.method === "GET") {
-        const state = await readState(root);
-        return json(response, 200, { root, stats: statsOf(state), groups: state.groups, trash: state.trash });
+        if (session.root === null) {
+          return json(response, 200, { root: null, stats: statsOf({ groups: [], trash: [] }), groups: [], trash: [], scan });
+        }
+        const state = await readState(session.root);
+        return json(response, 200, { root: session.root, stats: statsOf(state), groups: state.groups, trash: state.trash, scan });
+      }
+
+      if (route === "/api/scan" && request.method === "GET") {
+        return json(response, 200, scan);
       }
 
       // ------------------------------------------------------------- media out
       if (route.startsWith("/media/") && request.method === "GET") {
+        if (session.root === null) return fail(response, 409, "no_root", "choose a folder first");
         const relative = decodeURIComponent(route.slice("/media/".length));
-        const target = resolveInside(paths.review, relative);
+        const target = resolveInside(paths().review, relative);
         return streamFile(request, response, target);
       }
 
@@ -171,29 +304,56 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
           return fail(response, 403, "bad_token", "missing or invalid action token");
         }
 
-        // --------------------------------------------------------------- delete
+        // -------------------------------------------------------------- open
+        if (route === "/api/open") {
+          const body = await readJsonBody(request);
+          const target = typeof body.path === "string" ? resolve(body.path) : "";
+          if (target === "") return fail(response, 400, "no_path", "a folder path is required");
+          let info;
+          try {
+            info = statSync(target);
+          } catch {
+            return fail(response, 404, "not_found", `no such folder: ${target}`);
+          }
+          if (!info.isDirectory()) return fail(response, 400, "not_a_directory", `${target} is not a folder`);
+          session.root = target;
+          const recentRoots = await rememberRoot(target);
+          const state = await readState(target);
+          return json(response, 200, { root: target, recentRoots, stats: statsOf(state), groups: state.groups, trash: state.trash, scan });
+        }
+
+        // -------------------------------------------------------------- scan
+        if (route === "/api/scan") {
+          if (session.root === null) return fail(response, 409, "no_root", "choose a folder first");
+          if (scan.running) return fail(response, 409, "already_scanning", "a scan is already running");
+          void runScan(session.root);
+          return json(response, 202, { started: true, root: session.root, scan });
+        }
+
+        const activeRoot = requireRoot();
+
+        // ------------------------------------------------------------ delete
         // Two modes with different consequences: the default moves the file to
         // the trash (undoable), `permanent` unlinks it and frees the space at
         // once. The client is the one that asks for confirmation.
         if (route === "/api/delete") {
           const body = await readJsonBody(request);
           const permanent = body.permanent === true;
-          const state = await readState(root);
+          const state = await readState(activeRoot);
           const group = state.groups.find((entry) => entry.id === body.groupId);
           if (!group) return fail(response, 404, "no_group", `unknown group ${body.groupId}`);
           const member = group.members.find((entry) => entry.name === body.name);
           if (!member) return fail(response, 404, "no_member", `unknown member ${body.name}`);
 
-          const from = memberPath(root, group, member);
+          const from = memberPath(activeRoot, group, member);
           if (!existsSync(from)) return fail(response, 409, "gone", "the file is no longer there");
 
           if (permanent) {
             await rm(from, { force: true });
             state.freedBytes = (state.freedBytes ?? 0) + (member.size ?? 0);
           } else {
-            const to = trashPath(root, group.id, member.name);
-            await mkdir(join(paths.trash, group.id), { recursive: true });
-            await rename(from, to);
+            await mkdir(join(paths().trash, group.id), { recursive: true });
+            await rename(from, trashPath(activeRoot, group.id, member.name));
             state.trash.push({
               groupId: group.id,
               name: member.name,
@@ -210,13 +370,13 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
 
           let settled = null;
           if (group.members.length === 1) {
-            settled = await settleGroup(root, state, group);
+            settled = await settleGroup(activeRoot, state, group);
           } else if (group.members.length === 0) {
             state.groups = state.groups.filter((candidate) => candidate.id !== group.id);
           }
 
           state.updatedAt = new Date().toISOString();
-          await writeState(root, state);
+          await writeState(activeRoot, state);
           return json(response, 200, {
             removed: member.name,
             permanent,
@@ -227,19 +387,19 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
           });
         }
 
-        // ----------------------------------------------------------------- undo
+        // ------------------------------------------------------------- undo
         if (route === "/api/undo") {
           const body = await readJsonBody(request);
-          const state = await readState(root);
+          const state = await readState(activeRoot);
           const index = state.trash.findIndex((entry) => entry.groupId === body.groupId && entry.name === body.name);
           if (index === -1) return fail(response, 404, "no_trash_entry", "that file is not in the trash");
           const entry = state.trash[index];
-          const from = trashPath(root, entry.groupId, entry.name);
+          const from = trashPath(activeRoot, entry.groupId, entry.name);
 
-          let group = state.groups.find((candidate) => candidate.id === entry.groupId);
+          const group = state.groups.find((candidate) => candidate.id === entry.groupId);
           if (group) {
-            const to = join(paths.review, group.id, entry.name);
-            await mkdir(join(paths.review, group.id), { recursive: true });
+            const to = join(paths().review, group.id, entry.name);
+            await mkdir(join(paths().review, group.id), { recursive: true });
             await rename(from, to);
             group.members.push({
               name: entry.name,
@@ -253,24 +413,24 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
           } else {
             // The group closed; the file goes back to the media folder instead
             // of resurrecting a review folder nobody is looking at.
-            const to = join(root, entry.name);
+            const to = join(activeRoot, entry.name);
             if (existsSync(to)) return fail(response, 409, "occupied", "a file with that name is already in the media folder");
             await rename(from, to);
           }
 
           state.trash.splice(index, 1);
           state.updatedAt = new Date().toISOString();
-          await writeState(root, state);
+          await writeState(activeRoot, state);
           return json(response, 200, { restored: entry.name, stats: statsOf(state), groups: state.groups });
         }
 
-        // ---------------------------------------------------------- empty trash
+        // ------------------------------------------------------ empty trash
         if (route === "/api/empty-trash") {
-          const state = await readState(root);
+          const state = await readState(activeRoot);
           let freed = 0;
           let removed = 0;
           for (const entry of state.trash) {
-            const target = trashPath(root, entry.groupId, entry.name);
+            const target = trashPath(activeRoot, entry.groupId, entry.name);
             try {
               await rm(target, { force: true });
               freed += entry.size ?? 0;
@@ -279,19 +439,19 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
               // a locked file stays in the trash and stays listed
             }
           }
-          state.trash = state.trash.filter((entry) => existsSync(trashPath(root, entry.groupId, entry.name)));
-          await rm(paths.trash, { recursive: true, force: true }).catch(() => {});
+          state.trash = state.trash.filter((entry) => existsSync(trashPath(activeRoot, entry.groupId, entry.name)));
+          await rm(paths().trash, { recursive: true, force: true }).catch(() => {});
           state.updatedAt = new Date().toISOString();
-          await writeState(root, state);
+          await writeState(activeRoot, state);
           return json(response, 200, { removed, freed, stats: statsOf(state) });
         }
 
-        // ---------------------------------------------------------- save report
+        // ------------------------------------------------------ save report
         if (route === "/api/report") {
-          const state = await readState(root);
+          const state = await readState(activeRoot);
           const lines = [
-            `video-duplicate-cleaner report`,
-            `root: ${root}`,
+            "video-duplicate-cleaner report",
+            `root: ${activeRoot}`,
             `generated: ${new Date().toISOString()}`,
             "",
             `groups: ${state.groups.length}`,
@@ -307,8 +467,8 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
             }
             lines.push("");
           }
-          const target = join(paths.base, "report.txt");
-          await mkdir(paths.base, { recursive: true });
+          const target = join(paths().base, "report.txt");
+          await mkdir(paths().base, { recursive: true });
           await writeFile(target, lines.join("\n"));
           return json(response, 200, { path: target });
         }
@@ -317,14 +477,15 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
       return fail(response, 404, "not_found", `no route ${request.method} ${route}`);
     } catch (error) {
       if (error instanceof UnsafePathError) return fail(response, 400, "unsafe_path", error.message);
+      if (error.code === "NO_ROOT") return fail(response, 409, "no_root", error.message);
       if (error.code === "BODY_TOO_LARGE") return fail(response, 413, "body_too_large", "request body is too large");
       return fail(response, 500, "internal", error.message);
     }
   });
 
-  await new Promise((resolve, reject) => {
+  await new Promise((resolve_, reject) => {
     server.once("error", reject);
-    server.listen(port, host, resolve);
+    server.listen(port, host, resolve_);
   });
 
   const address = server.address();
@@ -333,6 +494,7 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
     port: address.port,
     host,
     url: `http://${host}:${address.port}/`,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    getRoot: () => session.root,
+    close: () => new Promise((resolve_) => server.close(resolve_)),
   };
 }
