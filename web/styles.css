@@ -528,3 +528,5 @@ button.primary:hover { background: #16222e; border-color: #3f6b8f; }
 .rules-add input:focus { outline: none; border-color: var(--acc); }
 
 .content-chip { font-size: var(--text-xs); color: #cfe6ff; white-space: nowrap; }
+
+.native-button { width: 100%; }

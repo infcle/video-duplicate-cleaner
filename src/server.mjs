@@ -166,7 +166,7 @@ async function browseDirectory(path) {
   };
 }
 
-export async function startServer({ root = null, port = 0, host = "127.0.0.1" } = {}) {
+export async function startServer({ root = null, port = 0, host = "127.0.0.1", nativePicker = true } = {}) {
   const token = randomBytes(24).toString("hex");
   const session = { root: root === null ? null : resolve(root) };
 
@@ -374,6 +374,25 @@ export async function startServer({ root = null, port = 0, host = "127.0.0.1" } 
       if (route.startsWith("/api/") && request.method === "POST") {
         if (request.headers["x-vdc-token"] !== token) {
           return fail(response, 403, "bad_token", "missing or invalid action token");
+        }
+
+        // ------------------------------------------------------ native picker
+        // Opens the operating system's folder dialog on this machine. The token
+        // check above already keeps any other page from triggering it.
+        if (route === "/api/pick-folder") {
+          if (!nativePicker || !canPickNatively()) {
+            return fail(response, 501, "no_native_picker", "this system has no folder dialog: type the path instead");
+          }
+          try {
+            const picked = await pickFolder();
+            if (picked === null) return json(response, 200, { cancelled: true, path: null });
+            return json(response, 200, { cancelled: false, path: picked });
+          } catch (error) {
+            if (error.code === "PICKER_UNAVAILABLE") {
+              return fail(response, 501, "no_native_picker", "this system has no folder dialog: type the path instead");
+            }
+            throw error;
+          }
         }
 
         // -------------------------------------------------------------- open

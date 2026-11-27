@@ -70,8 +70,9 @@ vdc serve                 # start empty and pick the folder in the interface
 vdc serve /path/to/videos # or name it up front
 ```
 
-The menu bar holds the active folder, a folder picker (with recent folders and
-your drives) and a **Scan folder** button, so you can change what you are
+The menu bar holds the active folder and a folder picker with three ways to choose:
+the **system dialog**, typing or pasting a full path, and browsing sub-folders
+(with recent folders and your drives). It also has a **Scan folder** button, so you can change what you are
 reviewing without restarting the server. Nothing is scanned until you ask.
 
 Open the URL it prints. For each group you get:
@@ -144,7 +145,7 @@ keep it while you are deciding.
 npm test
 ```
 
-47 tests cover the container parser, the grouping rules, the path guard and the
+73 tests cover the container parser, the grouping rules, the path guard and the
 HTTP layer, including byte-range responses, permanent delete, and the refusal of
 unauthenticated mutations. Tests build their own synthetic media fixtures, so nothing depends on
 real footage.

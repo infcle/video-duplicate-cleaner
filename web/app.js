@@ -1042,3 +1042,33 @@ $("rules-add").addEventListener("click", () => {
   $("rules-new-words").value = "";
   renderRules();
 });
+
+// ------------------------------------------------------------- native picker
+
+// The browser cannot hand back an absolute path, so the server opens the
+// operating system's own dialog on this machine and returns what was chosen.
+$("picker-native").addEventListener("click", async () => {
+  const button = $("picker-native");
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Waiting for the system dialog…";
+  try {
+    const result = await api("/api/pick-folder", { method: "POST", body: "{}" });
+    if (result.cancelled) return;
+    picker.path = result.path;
+    picker.parent = null;
+    picker.entries = [];
+    picker.videosHere = 0;
+    await openPicker(result.path);
+  } catch (error) {
+    showToast(
+      error.message.includes("no folder dialog")
+        ? "This system has no folder dialog: type or paste the path below."
+        : `Could not open the dialog: ${error.message}`,
+      false,
+    );
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+});

@@ -91,6 +91,7 @@ and reviewable.
 | --- | --- | --- |
 | `src/cli.mjs` | Argument parsing, command dispatch, progress output | no |
 | `src/config.mjs` | Recent folders and picker starting points | no |
+| `src/native-picker.mjs` | Opens the OS folder dialog (Windows, macOS, Linux) | no |
 | `src/dedup.mjs` | The three criteria, graded possibilities, duration clusters | reads |
 | `src/mp4.mjs` | ISO base media parsing: `mvhd` duration, `tkhd` resolution | reads |
 | `src/inventory.mjs` | Root listing, state paths, small range reads | reads |
@@ -152,6 +153,7 @@ Served on loopback only. JSON in, JSON out.
 | `GET` | `/api/browse?path=` | Sub-folders of a path, with a video count each |
 | `GET` | `/api/state` | Groups, trash and counters |
 | `GET` | `/api/scan` | Progress of the running or last scan |
+| `POST` | `/api/pick-folder` | Opens the operating system folder dialog, returns the chosen path |
 | `POST` | `/api/open` | `{path}` — make a folder the active one |
 | `POST` | `/api/scan` | Start an analysis of the active folder, in the background |
 | `GET` | `/media/<groupId>/<name>` | The video, with byte-range support |
@@ -184,6 +186,7 @@ The tool deletes files, so the default posture assumes a mistake is possible.
 | Path traversal | Every request path resolved against the root; `..`, absolute paths and out-of-root symlinks refused (`paths.mjs`) |
 | Another website driving the API | Mutating requests require a per-launch token in `x-vdc-token`; the custom header forces a preflight the server never answers |
 | Browsing becoming writing | The picker may list anywhere the account can read — that is what choosing a folder means — but every mutation is resolved against the active folder only |
+| A page opening OS dialogs | `/api/pick-folder` needs the action token, so only the served page can trigger a dialog |
 | Accidental destruction | Delete defaults to a trash folder with Undo; permanent delete needs an explicit `permanent: true` **and** a browser confirmation naming the file and its size |
 | Unreadable file silently grouped | Probe failures produce `duration: null`; the file is listed, never grouped |
 | Partial download treated as whole | The box walk stops at the first inconsistent box |
