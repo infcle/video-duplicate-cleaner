@@ -79,7 +79,10 @@ export function trashPath(root, groupId, name) {
  */
 export async function organize(root, analysis, { apply = false, onProgress = () => {} } = {}) {
   const paths = statePaths(root);
-  const state = { ...stateFromAnalysis(analysis), root };
+  // Carrying the classification over matters: organising again must not erase
+  // the manual corrections and tags the user already made.
+  const previous = await readState(root);
+  const state = { ...stateFromAnalysis(analysis), root, ...(previous.classify ? { classify: previous.classify } : {}) };
   const moves = [];
   const missing = [];
 

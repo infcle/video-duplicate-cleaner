@@ -16,6 +16,9 @@ import { createServer } from "node:http";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rememberRoot, readConfig, startingPoints } from "./config.mjs";
+import { classify } from "./classify.mjs";
+import { DEFAULT_RULES, hasCustomRules, loadRules, saveRules } from "./content-rules.mjs";
+import { classifyRoot, normaliseTag, tagUniverse } from "./classify-job.mjs";
 import { analyze } from "./dedup.mjs";
 import { statePaths, VIDEO_EXTENSIONS } from "./inventory.mjs";
 import { memberPath, organize, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
@@ -180,6 +183,22 @@ export async function startServer({ root = null, port = 0, host = "127.0.0.1" } 
     error: null,
   };
 
+  // Classification is its own job: it reads every header once, reports progress
+  // and keeps the result in memory for the interface to page through.
+  const classification = {
+    running: false,
+    phase: null,
+    done: 0,
+    total: 0,
+    root: null,
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+    entries: [],
+    cacheHits: 0,
+    probed: 0,
+  };
+
   const paths = () => statePaths(session.root);
   const requireRoot = () => {
     if (session.root === null) {
@@ -226,6 +245,39 @@ export async function startServer({ root = null, port = 0, host = "127.0.0.1" } 
     } finally {
       scan.running = false;
       scan.finishedAt = new Date().toISOString();
+    }
+  }
+
+  async function runClassification(target) {
+    classification.running = true;
+    classification.phase = "classify";
+    classification.done = 0;
+    classification.total = 0;
+    classification.root = target;
+    classification.startedAt = new Date().toISOString();
+    classification.finishedAt = null;
+    classification.error = null;
+    try {
+      const state = await readState(target);
+      const result = await classifyRoot(target, {
+        overrides: state.classify?.overrides ?? {},
+        tags: state.classify?.tags ?? {},
+        onProgress: ({ phase, done, total }) => {
+          classification.phase = phase;
+          classification.done = done;
+          classification.total = total;
+        },
+      });
+      classification.entries = result.entries;
+      classification.cacheHits = result.cacheHits;
+      classification.probed = result.probed;
+      classification.phase = "done";
+    } catch (error) {
+      classification.error = error.message;
+      classification.phase = "error";
+    } finally {
+      classification.running = false;
+      classification.finishedAt = new Date().toISOString();
     }
   }
 
@@ -291,6 +343,26 @@ export async function startServer({ root = null, port = 0, host = "127.0.0.1" } 
         return json(response, 200, scan);
       }
 
+      if (route === "/api/content-rules" && request.method === "GET") {
+        if (session.root === null) return json(response, 200, { rules: DEFAULT_RULES, custom: false });
+        return json(response, 200, { rules: await loadRules(session.root), custom: await hasCustomRules(session.root) });
+      }
+
+      if (route === "/api/classify" && request.method === "GET") {
+        return json(response, 200, {
+          running: classification.running,
+          phase: classification.phase,
+          done: classification.done,
+          total: classification.total,
+          root: classification.root,
+          error: classification.error,
+          entries: classification.entries,
+          cacheHits: classification.cacheHits,
+          probed: classification.probed,
+          tags: session.root === null ? [] : tagUniverse((await readState(session.root)).classify?.tags ?? {}),
+        });
+      }
+
       // ------------------------------------------------------------- media out
       if (route.startsWith("/media/") && request.method === "GET") {
         if (session.root === null) return fail(response, 409, "no_root", "choose a folder first");
@@ -331,6 +403,74 @@ export async function startServer({ root = null, port = 0, host = "127.0.0.1" } 
         }
 
         const activeRoot = requireRoot();
+
+        // ------------------------------------------------------ classification
+        if (route === "/api/classify") {
+          if (session.root === null) return fail(response, 409, "no_root", "choose a folder first");
+          if (classification.running) return fail(response, 409, "already_classifying", "a classification is already running");
+          void runClassification(session.root);
+          return json(response, 202, { started: true, root: session.root });
+        }
+
+        // A manual correction may set any axis and/or replace the tag list.
+        // Storing it in the state file is what makes it survive a rescan.
+        if (route === "/api/classify/manual") {
+          const body = await readJsonBody(request);
+          if (typeof body.name !== "string" || body.name === "") return fail(response, 400, "no_name", "a file name is required");
+          const state = await readState(activeRoot);
+          state.classify = state.classify ?? { overrides: {}, tags: {} };
+          state.classify.overrides = state.classify.overrides ?? {};
+          state.classify.tags = state.classify.tags ?? {};
+
+          if (body.axes !== undefined) {
+            if (body.axes === null) {
+              delete state.classify.overrides[body.name];
+            } else {
+              const cleaned = {};
+              for (const axis of ["source", "resolution", "orientation", "length"]) {
+                const value = body.axes[axis];
+                if (typeof value === "string" && value.trim() !== "") cleaned[axis] = value.trim();
+              }
+              if (Object.keys(cleaned).length === 0) delete state.classify.overrides[body.name];
+              else state.classify.overrides[body.name] = cleaned;
+            }
+          }
+
+          if (Array.isArray(body.tags)) {
+            const tags = [...new Set(body.tags.map(normaliseTag).filter((tag) => tag !== null))];
+            if (tags.length === 0) delete state.classify.tags[body.name];
+            else state.classify.tags[body.name] = tags;
+          }
+
+          state.updatedAt = new Date().toISOString();
+          await writeState(activeRoot, state);
+
+          // Recompute the row so the interface can show the effect immediately.
+          const entry = classification.entries.find((item) => item.name === body.name);
+          if (entry !== undefined) {
+            entry.classification = classify(
+              entry.name,
+              { duration: entry.duration, width: entry.width, height: entry.height },
+              state.classify.overrides[body.name] ?? null,
+            );
+            entry.tags = state.classify.tags[body.name] ?? [];
+          }
+
+          return json(response, 200, {
+            name: body.name,
+            entry: entry ?? null,
+            tags: tagUniverse(state.classify.tags),
+          });
+        }
+
+
+        // ------------------------------------------------------ content rules
+        if (route === "/api/content-rules") {
+          const body = await readJsonBody(request);
+          if (!Array.isArray(body.rules)) return fail(response, 400, "bad_rules", "rules must be an array");
+          const saved = await saveRules(activeRoot, body.rules);
+          return json(response, 200, { rules: saved, custom: true });
+        }
 
         // ------------------------------------------------------------ delete
         // Two modes with different consequences: the default moves the file to

@@ -1,6 +1,19 @@
-// Interface controller: the folder menu, the picker, the review groups, one
-// shared player per group, and the delete / undo / empty-trash actions.
+// Interface controller.
+//
+// Three views share one active folder: a dashboard that opens by asking for it,
+// the duplicate review, and the classification. All state comes from the server;
+// this file renders it and posts actions back.
 const TOKEN = document.querySelector('meta[name="vdc-token"]').content;
+
+const AXES = ["content", "source", "resolution", "orientation", "length"];
+const AXES_LABELS = { content: "Content", source: "Source", resolution: "Resolution", orientation: "Orientation", length: "Length" };
+const AXES_VALUES = {
+  content: ["sin-categoria"],
+  source: ["phone", "recorder", "channel", "telegram-id", "trimmed", "other", "unknown"],
+  resolution: ["4K", "1440p", "1080p", "720p", "SD", "unknown"],
+  orientation: ["landscape", "portrait", "square", "unknown"],
+  length: ["clip", "short", "medium", "long", "unknown"],
+};
 
 const state = {
   root: null,
@@ -12,36 +25,57 @@ const state = {
   filter: "",
   kind: "",
   lastDeleted: null,
+  view: "dashboard",
 };
 
+const classification = { running: false, phase: null, done: 0, total: 0, entries: [], tags: [], error: null };
+const cView = { filter: "", group: "source", tag: null };
 const picker = { path: null, parent: null, entries: [], videosHere: 0, busy: false };
 
+const $ = (id) => document.getElementById(id);
 const el = {
-  root: document.getElementById("root"),
-  counters: document.getElementById("counters"),
-  groups: document.getElementById("groups"),
-  q: document.getElementById("q"),
-  kind: document.getElementById("kind"),
-  empty: document.getElementById("empty"),
-  emptyTrash: document.getElementById("empty-trash"),
-  toast: document.getElementById("toast"),
-  toastText: document.getElementById("toast-text"),
-  toastUndo: document.getElementById("toast-undo"),
-  folderButton: document.getElementById("folder-button"),
-  folderName: document.getElementById("folder-name"),
-  scanButton: document.getElementById("scan-button"),
-  scanStatus: document.getElementById("scan-status"),
-  scanFill: document.getElementById("scan-fill"),
-  scanText: document.getElementById("scan-text"),
-  picker: document.getElementById("picker"),
-  pickerClose: document.getElementById("picker-close"),
-  pickerRecent: document.getElementById("picker-recent"),
-  pickerPath: document.getElementById("picker-path"),
-  pickerUp: document.getElementById("picker-up"),
-  pickerGo: document.getElementById("picker-go"),
-  pickerList: document.getElementById("picker-list"),
-  pickerSelect: document.getElementById("picker-select"),
-  pickerNote: document.getElementById("picker-note"),
+  root: $("root"),
+  counters: $("counters"),
+  tabs: $("tabs"),
+  folderButton: $("folder-button"),
+  folderName: $("folder-name"),
+  welcome: $("welcome"),
+  welcomeChoose: $("welcome-choose"),
+  dashboardBody: $("dashboard-body"),
+  dashboardCards: $("dashboard-cards"),
+  dashDuplicatesNote: $("dash-duplicates-note"),
+  dashDistribution: $("dash-distribution"),
+  dashScan: $("dash-scan"),
+  dashClassify: $("dash-classify"),
+  scanStatus: $("scan-status"),
+  scanFill: $("scan-fill"),
+  scanText: $("scan-text"),
+  classifyStatus: $("classify-status"),
+  classifyFill: $("classify-fill"),
+  classifyText: $("classify-text"),
+  groups: $("groups"),
+  q: $("q"),
+  kind: $("kind"),
+  empty: $("empty"),
+  emptyTrash: $("empty-trash"),
+  cQ: $("c-q"),
+  cGroup: $("c-group"),
+  cBody: $("c-body"),
+  cEmpty: $("c-empty"),
+  tagBar: $("tag-bar"),
+  classifyRun: $("classify-run"),
+  toast: $("toast"),
+  toastText: $("toast-text"),
+  toastUndo: $("toast-undo"),
+  picker: $("picker"),
+  pickerClose: $("picker-close"),
+  pickerRecent: $("picker-recent"),
+  pickerPath: $("picker-path"),
+  pickerUp: $("picker-up"),
+  pickerGo: $("picker-go"),
+  pickerList: $("picker-list"),
+  pickerSelect: $("picker-select"),
+  pickerNote: $("picker-note"),
 };
 
 // ------------------------------------------------------------------- helpers
@@ -73,181 +107,26 @@ async function api(path, options = {}) {
   return body;
 }
 
-// ---------------------------------------------------------------- menu + scan
-
-function renderMenu() {
-  el.folderName.textContent = state.root === null ? "Choose…" : baseName(state.root);
-  el.folderButton.title = state.root ?? "Choose the folder to review";
-  el.root.textContent = state.root ?? "No folder selected";
-  el.scanButton.disabled = state.root === null || (state.scan?.running ?? false);
-  el.scanButton.textContent = state.scan?.running ? "Scanning…" : "Scan folder";
+function showToast(text, undoable) {
+  el.toastText.textContent = text;
+  el.toastUndo.classList.toggle("hidden", !undoable || state.lastDeleted === null);
+  el.toast.classList.remove("hidden");
+  if (showToast.timer) clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => el.toast.classList.add("hidden"), undoable ? 12000 : 5000);
 }
 
-function renderScan() {
-  const scan = state.scan;
-  if (!scan || (!scan.running && scan.phase !== "done" && scan.phase !== "error")) {
-    el.scanStatus.hidden = true;
-    return;
-  }
-  el.scanStatus.hidden = false;
+// ---------------------------------------------------------------------- views
 
-  if (scan.running) {
-    const total = scan.total > 1 ? scan.total : 0;
-    const percent = total > 0 ? Math.min(100, Math.round((scan.done / total) * 100)) : 3;
-    el.scanFill.style.width = `${percent}%`;
-    el.scanText.textContent = `${scan.phase}${total > 0 ? ` ${scan.done}/${total}` : ""}`;
-    return;
+function setView(view) {
+  state.view = view;
+  for (const tab of el.tabs.querySelectorAll(".tab")) {
+    tab.setAttribute("aria-selected", String(tab.dataset.view === view));
   }
-
-  el.scanFill.style.width = "100%";
-  if (scan.phase === "error") {
-    el.scanText.textContent = `failed: ${scan.error}`;
-    el.scanFill.style.background = "var(--bad)";
-  } else {
-    el.scanFill.style.background = "var(--ok)";
-    el.scanText.textContent = `done · ${scan.groups} groups`;
-  }
+  $("view-dashboard").classList.toggle("hidden", view !== "dashboard");
+  $("view-duplicates").classList.toggle("hidden", view !== "duplicates");
+  $("view-classification").classList.toggle("hidden", view !== "classification");
+  if (view === "classification" && classification.entries.length === 0) loadClassification();
 }
-
-let scanPoll = null;
-function pollScan() {
-  if (scanPoll !== null) return;
-  scanPoll = setInterval(async () => {
-    try {
-      const scan = await api("/api/scan");
-      const wasRunning = state.scan?.running ?? false;
-      state.scan = scan;
-      renderScan();
-      renderMenu();
-      if (wasRunning && !scan.running) {
-        clearInterval(scanPoll);
-        scanPoll = null;
-        await refresh();
-      }
-    } catch {
-      clearInterval(scanPoll);
-      scanPoll = null;
-    }
-  }, 800);
-}
-
-async function startScan() {
-  if (state.root === null) return;
-  try {
-    const result = await api("/api/scan", { method: "POST", body: "{}" });
-    state.scan = result.scan;
-    el.scanFill.style.background = "var(--acc)";
-    renderScan();
-    renderMenu();
-    pollScan();
-  } catch (error) {
-    showToast(`Could not start the scan: ${error.message}`, false);
-  }
-}
-
-// -------------------------------------------------------------------- picker
-
-function renderPicker() {
-  el.pickerPath.value = picker.path ?? "";
-  el.pickerUp.disabled = picker.parent === null;
-  el.pickerList.innerHTML = "";
-
-  if (picker.entries.length === 0) {
-    const li = document.createElement("li");
-    li.className = "picker-note";
-    li.style.padding = "0.9rem";
-    li.textContent = "No sub-folders here.";
-    el.pickerList.append(li);
-  }
-
-  for (const entry of picker.entries) {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.path = entry.path;
-
-    const name = document.createElement("span");
-    name.className = "dir-name";
-    name.textContent = entry.name;
-
-    const videos = document.createElement("span");
-    videos.className = `dir-videos${entry.videos === 0 ? " none" : ""}`;
-    videos.textContent = entry.videos === 0 ? "no videos" : `${entry.videos} videos`;
-
-    button.append(name, videos);
-    button.addEventListener("click", () => openPicker(entry.path));
-    li.append(button);
-    el.pickerList.append(li);
-  }
-
-  el.pickerNote.textContent =
-    picker.videosHere > 0 ? `${picker.videosHere} videos directly in this folder` : "No videos directly in this folder";
-  el.pickerSelect.disabled = picker.path === null || picker.busy;
-
-  // Recent folders and drive/home shortcuts, so the common case is one click.
-  el.pickerRecent.innerHTML = "";
-  const shortcuts = state.recentRoots.length > 0 ? state.recentRoots : state.startingPoints.map((point) => point.path);
-  for (const path of shortcuts) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.textContent = samePath(path, state.root) ? `${baseName(path)} · current` : baseName(path) || path;
-    chip.title = path;
-    chip.addEventListener("click", () => openPicker(path));
-    el.pickerRecent.append(chip);
-  }
-  if (shortcuts.length === 0) {
-    const note = document.createElement("span");
-    note.className = "picker-note";
-    note.textContent = "No recent folders yet.";
-    el.pickerRecent.append(note);
-  }
-}
-
-const samePath = (a, b) =>
-  typeof a === "string" && typeof b === "string" && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
-
-async function openPicker(path) {
-  el.picker.classList.remove("hidden");
-  picker.busy = true;
-  renderPicker();
-  try {
-    const result = await api(`/api/browse?path=${encodeURIComponent(path ?? "")}`);
-    picker.path = result.path;
-    picker.parent = result.parent;
-    picker.entries = result.entries;
-    picker.videosHere = result.videosHere;
-  } catch (error) {
-    showToast(`Could not open that folder: ${error.message}`, false);
-  } finally {
-    picker.busy = false;
-    renderPicker();
-  }
-}
-
-function closePicker() {
-  el.picker.classList.add("hidden");
-}
-
-async function chooseFolder(path) {
-  try {
-    const result = await api("/api/open", { method: "POST", body: JSON.stringify({ path }) });
-    state.root = result.root;
-    state.groups = result.groups;
-    state.stats = result.stats;
-    state.recentRoots = result.recentRoots ?? state.recentRoots;
-    state.scan = result.scan ?? state.scan;
-    state.lastDeleted = null;
-    closePicker();
-    renderAll();
-    if (state.groups.length === 0) {
-      el.empty.textContent = "No review groups yet. Press “Scan folder” to look for duplicates here.";
-    }
-  } catch (error) {
-    showToast(`Could not use that folder: ${error.message}`, false);
-  }
-}
-
-// ------------------------------------------------------------ review rendering
 
 function renderCounters() {
   const stats = state.stats ?? { groups: 0, files: 0, trashed: 0, trashedBytes: 0, reviewBytes: 0, freedBytes: 0 };
@@ -262,7 +141,7 @@ function renderCounters() {
   for (const entry of entries) {
     const node = document.createElement("div");
     node.className = `counter ${entry.cls ?? ""}`;
-    node.innerHTML = `<b></b><span></span>`;
+    node.innerHTML = "<b></b><span></span>";
     node.querySelector("b").textContent = entry.value;
     node.querySelector("span").textContent = entry.label;
     el.counters.append(node);
@@ -270,6 +149,150 @@ function renderCounters() {
   el.emptyTrash.disabled = stats.trashed === 0;
   el.emptyTrash.textContent = stats.trashed === 0 ? "Trash empty" : `Empty trash (${gb(stats.trashedBytes)})`;
 }
+
+function renderMenu() {
+  el.folderName.textContent = state.root === null ? "Choose…" : baseName(state.root);
+  el.folderButton.title = state.root ?? "Choose the folder to review";
+  el.root.textContent = state.root ?? "No folder selected";
+}
+
+// ------------------------------------------------------------------ dashboard
+
+function renderDashboard() {
+  const hasRoot = state.root !== null;
+  el.welcome.classList.toggle("hidden", hasRoot);
+  el.dashboardBody.classList.toggle("hidden", !hasRoot);
+  if (!hasRoot) return;
+
+  const stats = state.stats ?? {};
+  const classified = classification.entries.length;
+
+  el.dashboardCards.innerHTML = "";
+  const cards = [
+    { label: "Videos in folder", value: classified > 0 ? String(classified) : "—" },
+    { label: "Duplicate groups", value: String(stats.groups ?? 0) },
+    { label: "Files under review", value: String(stats.files ?? 0) },
+    { label: "Space in review", value: gb(stats.reviewBytes ?? 0) },
+    { label: "Waiting in trash", value: gb(stats.trashedBytes ?? 0) },
+    { label: "Freed for good", value: gb(stats.freedBytes ?? 0) },
+  ];
+  for (const card of cards) {
+    const node = document.createElement("div");
+    node.className = "card";
+    node.innerHTML = "<b></b><span></span>";
+    node.querySelector("b").textContent = card.value;
+    node.querySelector("span").textContent = card.label;
+    el.dashboardCards.append(node);
+  }
+
+  el.dashDuplicatesNote.textContent =
+    (stats.groups ?? 0) === 0
+      ? "No groups yet. Scan the folder to look for duplicates."
+      : `${stats.groups} groups with ${stats.files} files waiting for your decision.`;
+
+  renderScanStatus();
+  renderClassifyStatus();
+  renderDistribution();
+}
+
+function renderScanStatus() {
+  const scan = state.scan;
+  if (!scan || (!scan.running && scan.phase !== "done" && scan.phase !== "error")) {
+    el.scanStatus.hidden = true;
+    return;
+  }
+  el.scanStatus.hidden = false;
+  if (scan.running) {
+    const total = scan.total > 1 ? scan.total : 0;
+    el.scanFill.style.width = total > 0 ? `${Math.min(100, Math.round((scan.done / total) * 100))}%` : "3%";
+    el.scanFill.style.background = "var(--acc)";
+    el.scanText.textContent = `${scan.phase}${total > 0 ? ` ${scan.done}/${total}` : ""}`;
+    return;
+  }
+  el.scanFill.style.width = "100%";
+  el.scanFill.style.background = scan.phase === "error" ? "var(--bad)" : "var(--ok)";
+  el.scanText.textContent = scan.phase === "error" ? `failed: ${scan.error}` : `done · ${scan.groups} groups`;
+}
+
+function renderClassifyStatus() {
+  if (classification.running) {
+    el.classifyStatus.hidden = false;
+    const total = classification.total > 0 ? classification.total : 0;
+    el.classifyFill.style.width = total > 0 ? `${Math.min(100, Math.round((classification.done / total) * 100))}%` : "3%";
+    el.classifyFill.style.background = "var(--acc)";
+    el.classifyText.textContent = `classify ${classification.done}/${total}`;
+    el.dashClassify.disabled = true;
+    el.classifyRun.disabled = true;
+    return;
+  }
+  el.dashClassify.disabled = false;
+  el.classifyRun.disabled = false;
+  if (classification.error) {
+    el.classifyStatus.hidden = false;
+    el.classifyFill.style.width = "100%";
+    el.classifyFill.style.background = "var(--bad)";
+    el.classifyText.textContent = `failed: ${classification.error}`;
+    return;
+  }
+  if (classification.entries.length === 0) {
+    el.classifyStatus.hidden = true;
+    return;
+  }
+  el.classifyStatus.hidden = false;
+  el.classifyFill.style.width = "100%";
+  el.classifyFill.style.background = "var(--ok)";
+  el.classifyText.textContent = `${classification.entries.length} videos classified`;
+}
+
+function countBy(axis) {
+  const counts = new Map();
+  for (const entry of classification.entries) {
+    const value = entry.classification.axes[axis] ?? "unknown";
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  const order = AXES_VALUES[axis] ?? [];
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => {
+      const ia = order.indexOf(a.value);
+      const ib = order.indexOf(b.value);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.value.localeCompare(b.value);
+    });
+}
+
+function renderDistribution() {
+  el.dashDistribution.innerHTML = "";
+  if (classification.entries.length === 0) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = "Not classified yet. Classify the folder to see where each video belongs.";
+    el.dashDistribution.append(note);
+    return;
+  }
+  for (const axis of AXES) {
+    const block = document.createElement("div");
+    block.className = "dist-block";
+    const title = document.createElement("h4");
+    title.textContent = AXES_LABELS[axis];
+    block.append(title);
+    const max = Math.max(1, ...countBy(axis).map((row) => row.count));
+    for (const row of countBy(axis)) {
+      const line = document.createElement("div");
+      line.className = "dist-row";
+      line.innerHTML = `<span class="dist-value"></span><span class="dist-bar"><i></i></span><span class="dist-count"></span>`;
+      line.querySelector(".dist-value").textContent = row.value;
+      line.querySelector(".dist-count").textContent = row.count;
+      line.querySelector("i").style.width = `${Math.round((row.count / max) * 100)}%`;
+      block.append(line);
+    }
+    el.dashDistribution.append(block);
+  }
+}
+
+// ------------------------------------------------------------------ duplicates
 
 function metaOf(member) {
   return [mb(member.size), dayOf(member.mtimeMs), secs(member.duration), member.width ? `${member.width}x${member.height}` : null]
@@ -280,7 +303,6 @@ function metaOf(member) {
 function buildGroup(group) {
   const section = document.createElement("section");
   section.className = "group";
-  section.dataset.id = group.id;
 
   const title = document.createElement("h2");
   title.textContent = `${group.id} · ${group.members.length} ${group.members.length === 1 ? "copy" : "copies"}`;
@@ -302,9 +324,7 @@ function buildGroup(group) {
   video.preload = "none";
   video.playsInline = true;
   video.controls = true;
-  // Muted by default: you are comparing the same footage, not listening to it,
-  // and an unexpected blast of audio on the first click is never welcome.
-  video.muted = true;
+  video.muted = true; // comparing footage, not listening to it
   const now = document.createElement("div");
   now.className = "now";
   now.textContent = "Pick a copy to play it.";
@@ -343,21 +363,19 @@ function buildGroup(group) {
 
     const actions = document.createElement("div");
     actions.className = "file-actions";
-
     const trash = document.createElement("button");
     trash.type = "button";
     trash.textContent = "Trash";
     trash.title = "Move this file to the trash. You can undo it.";
     trash.addEventListener("click", () => deleteMember(group, member, trash, false));
-
     const purge = document.createElement("button");
     purge.type = "button";
     purge.className = "danger";
     purge.textContent = "Delete";
     purge.title = "Delete this file permanently. This cannot be undone.";
     purge.addEventListener("click", () => deleteMember(group, member, purge, true));
-
     actions.append(trash, purge);
+
     row.append(main, actions);
     files.append(row);
   }
@@ -373,35 +391,50 @@ function play(group, member, section) {
   const stop = section.querySelector(".controls button");
   now.classList.remove("err");
   now.textContent = `Loading ${member.name}…`;
-  for (const row of section.querySelectorAll(".file")) row.classList.remove("playing");
   video.dataset.name = member.name;
   video.src = `/media/${encodeURIComponent(group.id)}/${encodeURIComponent(member.name)}`;
   stop.disabled = false;
   const started = video.play();
   if (started && started.catch) started.catch(() => { now.textContent = `${member.name} — ready, press play.`; });
-
   video.onloadedmetadata = () => {
     const duration = isFinite(video.duration) ? secs(video.duration) : "?";
     now.textContent = `${member.name} — ${duration} · ${video.videoWidth}x${video.videoHeight}`;
   };
   video.onerror = () => {
     now.classList.add("err");
-    now.textContent = `This browser cannot play ${member.name} (unsupported codec). Open it with a desktop player.`;
+    now.textContent = `This browser cannot play ${member.name}. Open it with a desktop player.`;
   };
 }
 
-function stopPlayback(video, now, stop, section) {
+function stopPlayback(video, now, stop) {
   video.pause();
   video.removeAttribute("src");
   video.load();
-  video.dataset.name = "";
   stop.disabled = true;
-  for (const row of section.querySelectorAll(".file")) row.classList.remove("playing");
   now.classList.remove("err");
   now.textContent = "Stopped. The file is released.";
 }
 
-// -------------------------------------------------------------------- actions
+function renderDuplicates() {
+  el.groups.innerHTML = "";
+  const term = state.filter.trim().toLowerCase();
+  const visible = state.groups.filter((group) => {
+    if (state.kind && group.kind !== state.kind) return false;
+    if (!term) return true;
+    return `${group.id} ${group.members.map((member) => member.name).join(" ")}`.toLowerCase().includes(term);
+  });
+  for (const group of visible) el.groups.append(buildGroup(group));
+
+  el.empty.classList.toggle("hidden", visible.length !== 0);
+  if (visible.length === 0) {
+    el.empty.textContent =
+      state.root === null
+        ? "Choose a folder to begin."
+        : state.groups.length === 0
+          ? "No review groups yet. Press “Scan folder” on Home."
+          : "No group matches this filter.";
+  }
+}
 
 async function deleteMember(group, member, button, permanent) {
   if (permanent) {
@@ -410,7 +443,6 @@ async function deleteMember(group, member, button, permanent) {
     );
     if (!confirmed) return;
   }
-
   button.disabled = true;
   try {
     const result = await api("/api/delete", {
@@ -421,11 +453,12 @@ async function deleteMember(group, member, button, permanent) {
     state.groups = result.groups;
     state.stats = result.stats;
     const settledNote = result.settled ? ` ${result.settled.name} returned to the media folder.` : "";
-    if (permanent) {
-      showToast(`Deleted ${member.name} for good (${mb(member.size)} freed).${settledNote}`, false);
-    } else {
-      showToast(`Moved ${member.name} to the trash.${settledNote}`, true);
-    }
+    showToast(
+      permanent
+        ? `Deleted ${member.name} for good (${mb(member.size)} freed).${settledNote}`
+        : `Moved ${member.name} to the trash.${settledNote}`,
+      !permanent,
+    );
     renderAll();
   } catch (error) {
     showToast(`Could not delete: ${error.message}`, false);
@@ -468,43 +501,383 @@ async function emptyTrash() {
   }
 }
 
-let toastTimer = null;
-function showToast(text, undoable) {
-  el.toastText.textContent = text;
-  el.toastUndo.classList.toggle("hidden", !undoable || state.lastDeleted === null);
-  el.toast.classList.remove("hidden");
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.toast.classList.add("hidden"), undoable ? 12000 : 5000);
+// -------------------------------------------------------------- classification
+
+function renderTagBar() {
+  el.tagBar.innerHTML = "";
+  if (classification.tags.length === 0) {
+    el.tagBar.hidden = true;
+    return;
+  }
+  el.tagBar.hidden = false;
+  const label = document.createElement("span");
+  label.className = "section-label";
+  label.textContent = "Tags";
+  el.tagBar.append(label);
+
+  for (const item of classification.tags) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `chip${cView.tag === item.tag ? " on" : ""}`;
+    chip.textContent = `${item.tag} (${item.count})`;
+    chip.addEventListener("click", () => {
+      cView.tag = cView.tag === item.tag ? null : item.tag;
+      renderClassification();
+    });
+    el.tagBar.append(chip);
+  }
+}
+
+function renderClassification() {
+  renderTagBar();
+  el.cBody.innerHTML = "";
+
+  if (classification.entries.length === 0) {
+    el.cEmpty.classList.remove("hidden");
+    el.cEmpty.textContent = classification.running
+      ? "Classifying…"
+      : "Classify the folder to see where each video belongs.";
+    return;
+  }
+  el.cEmpty.classList.add("hidden");
+
+  const term = cView.filter.trim().toLowerCase();
+  const rows = classification.entries.filter((entry) => {
+    if (cView.tag !== null && !entry.tags.includes(cView.tag)) return false;
+    if (!term) return true;
+    return `${entry.name} ${entry.tags.join(" ")}`.toLowerCase().includes(term);
+  });
+
+  const keyOf = (entry) => {
+    if (cView.group === "tag") return entry.tags.length > 0 ? entry.tags[0] : "untagged";
+    return entry.classification.axes[cView.group] ?? "unknown";
+  };
+
+  const buckets = new Map();
+  for (const entry of rows) {
+    const key = keyOf(entry);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(entry);
+  }
+
+  const order = cView.group === "tag" ? null : AXES_VALUES[cView.group] ?? [];
+  const keys = [...buckets.keys()].sort((a, b) => {
+    if (order === null) return String(a).localeCompare(String(b));
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return String(a).localeCompare(String(b));
+  });
+
+  for (const key of keys) {
+    const list = buckets.get(key);
+    const section = document.createElement("section");
+    section.className = "c-section";
+    const head = document.createElement("h3");
+    head.textContent = `${key} · ${list.length}`;
+    section.append(head);
+
+    const table = document.createElement("div");
+    table.className = "c-table";
+    for (const entry of list.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))) table.append(buildClassRow(entry));
+    section.append(table);
+    el.cBody.append(section);
+  }
+
+  if (keys.length === 0) {
+    el.cEmpty.classList.remove("hidden");
+    el.cEmpty.textContent = "No video matches this filter.";
+  }
+}
+
+function buildClassRow(entry) {
+  const row = document.createElement("div");
+  row.className = "c-row";
+
+  const main = document.createElement("div");
+  main.className = "c-main";
+  const name = document.createElement("span");
+  name.className = "file-name";
+  name.textContent = entry.name;
+  const meta = document.createElement("span");
+  meta.className = "file-meta";
+  meta.textContent = [mb(entry.size), secs(entry.duration), entry.width ? `${entry.width}x${entry.height}` : null]
+    .filter(Boolean)
+    .join(" · ");
+  main.append(name, meta);
+
+  const axes = document.createElement("div");
+  axes.className = "c-axes";
+  for (const axis of AXES) {
+    const select = document.createElement("select");
+    select.title = `Override ${AXES_LABELS[axis]}`;
+    const values = [...new Set([...AXES_VALUES[axis], entry.classification.axes[axis]])];
+    for (const value of values) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      if (value === entry.classification.axes[axis]) option.selected = true;
+      select.append(option);
+    }
+    select.classList.toggle("overridden", entry.classification.overridden.includes(axis));
+    select.addEventListener("change", () => saveManual(entry, { axes: { [axis]: select.value } }));
+    axes.append(select);
+  }
+
+  const tags = document.createElement("div");
+  tags.className = "c-tags";
+  for (const tag of entry.tags) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip on";
+    chip.textContent = tag;
+    chip.title = "Remove tag";
+    chip.addEventListener("click", () => saveManual(entry, { tags: entry.tags.filter((value) => value !== tag) }));
+    tags.append(chip);
+  }
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "tag-input";
+  input.placeholder = "+ tag";
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const value = input.value.trim();
+    if (value === "") return;
+    input.value = "";
+    saveManual(entry, { tags: [...entry.tags, value] });
+  });
+  tags.append(input);
+
+  row.append(main, axes, tags);
+  return row;
+}
+
+async function saveManual(entry, patch) {
+  try {
+    const result = await api("/api/classify/manual", {
+      method: "POST",
+      body: JSON.stringify({ name: entry.name, ...patch }),
+    });
+    if (result.entry !== null) {
+      entry.classification = result.entry.classification;
+      entry.tags = result.entry.tags;
+    }
+    classification.tags = result.tags;
+    renderClassification();
+    renderDistribution();
+  } catch (error) {
+    showToast(`Could not save: ${error.message}`, false);
+  }
+}
+
+async function loadClassification() {
+  try {
+    const data = await api("/api/classify");
+    classification.running = data.running;
+    classification.phase = data.phase;
+    classification.done = data.done;
+    classification.total = data.total;
+    classification.error = data.error;
+    classification.entries = data.entries ?? [];
+    classification.tags = data.tags ?? [];
+    renderClassifyStatus();
+    renderClassification();
+    renderDistribution();
+    if (classification.running) pollClassify();
+  } catch (error) {
+    showToast(`Could not load the classification: ${error.message}`, false);
+  }
+}
+
+let classifyPoll = null;
+function pollClassify() {
+  if (classifyPoll !== null) return;
+  classifyPoll = setInterval(async () => {
+    try {
+      const data = await api("/api/classify");
+      const wasRunning = classification.running;
+      classification.running = data.running;
+      classification.phase = data.phase;
+      classification.done = data.done;
+      classification.total = data.total;
+      classification.error = data.error;
+      classification.entries = data.entries ?? [];
+      classification.tags = data.tags ?? [];
+      renderClassifyStatus();
+      renderClassification();
+      if (wasRunning && !data.running) {
+        clearInterval(classifyPoll);
+        classifyPoll = null;
+        renderDistribution();
+        renderDashboard();
+      }
+    } catch {
+      clearInterval(classifyPoll);
+      classifyPoll = null;
+    }
+  }, 800);
+}
+
+async function startClassify() {
+  if (state.root === null) {
+    showToast("Choose a folder first.", false);
+    return;
+  }
+  try {
+    await api("/api/classify", { method: "POST", body: "{}" });
+    classification.running = true;
+    classification.error = null;
+    renderClassifyStatus();
+    pollClassify();
+  } catch (error) {
+    showToast(`Could not start the classification: ${error.message}`, false);
+  }
+}
+
+// ----------------------------------------------------------------------- scan
+
+async function startScan() {
+  if (state.root === null) return;
+  try {
+    const result = await api("/api/scan", { method: "POST", body: "{}" });
+    state.scan = result.scan;
+    renderScanStatus();
+    pollScan();
+  } catch (error) {
+    showToast(`Could not start the scan: ${error.message}`, false);
+  }
+}
+
+let scanPoll = null;
+function pollScan() {
+  if (scanPoll !== null) return;
+  scanPoll = setInterval(async () => {
+    try {
+      const scan = await api("/api/scan");
+      const wasRunning = state.scan?.running ?? false;
+      state.scan = scan;
+      renderScanStatus();
+      el.dashScan.disabled = scan.running;
+      if (wasRunning && !scan.running) {
+        clearInterval(scanPoll);
+        scanPoll = null;
+        await refresh();
+      }
+    } catch {
+      clearInterval(scanPoll);
+      scanPoll = null;
+    }
+  }, 800);
+}
+
+// --------------------------------------------------------------------- picker
+
+const samePath = (a, b) =>
+  typeof a === "string" &&
+  typeof b === "string" &&
+  a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+
+function renderPicker() {
+  el.pickerPath.value = picker.path ?? "";
+  el.pickerUp.disabled = picker.parent === null;
+  el.pickerList.innerHTML = "";
+
+  if (picker.entries.length === 0) {
+    const li = document.createElement("li");
+    li.className = "picker-note";
+    li.style.padding = "0.9rem";
+    li.textContent = "No sub-folders here.";
+    el.pickerList.append(li);
+  }
+
+  for (const entry of picker.entries) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    const name = document.createElement("span");
+    name.className = "dir-name";
+    name.textContent = entry.name;
+    const videos = document.createElement("span");
+    videos.className = `dir-videos${entry.videos === 0 ? " none" : ""}`;
+    videos.textContent = entry.videos === 0 ? "no videos" : `${entry.videos} videos`;
+    button.append(name, videos);
+    button.addEventListener("click", () => openPicker(entry.path));
+    li.append(button);
+    el.pickerList.append(li);
+  }
+
+  el.pickerNote.textContent =
+    picker.videosHere > 0 ? `${picker.videosHere} videos directly in this folder` : "No videos directly in this folder";
+  el.pickerSelect.disabled = picker.path === null || picker.busy;
+
+  el.pickerRecent.innerHTML = "";
+  const shortcuts = state.recentRoots.length > 0 ? state.recentRoots : state.startingPoints.map((point) => point.path);
+  for (const path of shortcuts) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.textContent = samePath(path, state.root) ? `${baseName(path)} · current` : baseName(path) || path;
+    chip.title = path;
+    chip.addEventListener("click", () => openPicker(path));
+    el.pickerRecent.append(chip);
+  }
+  if (shortcuts.length === 0) {
+    const note = document.createElement("span");
+    note.className = "picker-note";
+    note.textContent = "No recent folders yet.";
+    el.pickerRecent.append(note);
+  }
+}
+
+async function openPicker(path) {
+  el.picker.classList.remove("hidden");
+  picker.busy = true;
+  renderPicker();
+  try {
+    const result = await api(`/api/browse?path=${encodeURIComponent(path ?? "")}`);
+    picker.path = result.path;
+    picker.parent = result.parent;
+    picker.entries = result.entries;
+    picker.videosHere = result.videosHere;
+  } catch (error) {
+    showToast(`Could not open that folder: ${error.message}`, false);
+  } finally {
+    picker.busy = false;
+    renderPicker();
+  }
+}
+
+const closePicker = () => el.picker.classList.add("hidden");
+
+async function chooseFolder(path) {
+  try {
+    const result = await api("/api/open", { method: "POST", body: JSON.stringify({ path }) });
+    state.root = result.root;
+    state.groups = result.groups;
+    state.stats = result.stats;
+    state.recentRoots = result.recentRoots ?? state.recentRoots;
+    state.scan = result.scan ?? state.scan;
+    state.lastDeleted = null;
+    classification.entries = [];
+    classification.tags = [];
+    classification.running = false;
+    closePicker();
+    renderAll();
+    setView("dashboard");
+  } catch (error) {
+    showToast(`Could not use that folder: ${error.message}`, false);
+  }
 }
 
 // --------------------------------------------------------------------- render
 
 function renderAll() {
   renderMenu();
-  renderScan();
   renderCounters();
-  el.groups.innerHTML = "";
-
-  const term = state.filter.trim().toLowerCase();
-  const visible = state.groups.filter((group) => {
-    if (state.kind && group.kind !== state.kind) return false;
-    if (!term) return true;
-    return `${group.id} ${group.members.map((m) => m.name).join(" ")}`.toLowerCase().includes(term);
-  });
-
-  for (const group of visible) el.groups.append(buildGroup(group));
-
-  const nothing = visible.length === 0;
-  el.empty.classList.toggle("hidden", !nothing);
-  if (nothing) {
-    if (state.root === null) {
-      el.empty.textContent = "Choose a folder to begin. Nothing is scanned until you ask.";
-    } else if (state.groups.length === 0) {
-      el.empty.textContent = "No review groups yet. Press “Scan folder” to look for duplicates here.";
-    } else {
-      el.empty.textContent = "No group matches this filter.";
-    }
-  }
+  renderDashboard();
+  renderDuplicates();
+  renderClassification();
 }
 
 async function refresh() {
@@ -515,24 +888,39 @@ async function refresh() {
   state.groups = data.groups ?? [];
   state.stats = data.stats ?? null;
   state.scan = session.scan ?? data.scan ?? null;
-  if (state.scan?.running) pollScan();
   renderAll();
+  if (state.scan?.running) pollScan();
 }
 
 // ---------------------------------------------------------------------- wiring
 
+el.tabs.addEventListener("click", (event) => {
+  const tab = event.target.closest(".tab");
+  if (tab !== null) setView(tab.dataset.view);
+});
 el.q.addEventListener("input", () => {
   state.filter = el.q.value;
-  renderAll();
+  renderDuplicates();
 });
 el.kind.addEventListener("change", () => {
   state.kind = el.kind.value;
-  renderAll();
+  renderDuplicates();
+});
+el.cQ.addEventListener("input", () => {
+  cView.filter = el.cQ.value;
+  renderClassification();
+});
+el.cGroup.addEventListener("change", () => {
+  cView.group = el.cGroup.value;
+  renderClassification();
 });
 el.emptyTrash.addEventListener("click", emptyTrash);
 el.toastUndo.addEventListener("click", undo);
 el.folderButton.addEventListener("click", () => openPicker(state.root ?? ""));
-el.scanButton.addEventListener("click", startScan);
+el.welcomeChoose.addEventListener("click", () => openPicker(""));
+el.dashScan.addEventListener("click", startScan);
+el.dashClassify.addEventListener("click", startClassify);
+el.classifyRun.addEventListener("click", startClassify);
 el.pickerClose.addEventListener("click", closePicker);
 el.picker.addEventListener("click", (event) => {
   if (event.target === el.picker) closePicker();
@@ -551,6 +939,106 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !el.picker.classList.contains("hidden")) closePicker();
 });
 
+setView("dashboard");
 refresh().catch((error) => {
   document.body.insertAdjacentHTML("afterbegin", `<p style="color:#f87171;padding:1rem">${error.message}</p>`);
+});
+
+// --------------------------------------------------------------- content rules
+
+const rules = { list: [], custom: false, loaded: false };
+
+function renderRules() {
+  const list = $("rules-list");
+  list.innerHTML = "";
+  rules.list.forEach((rule, index) => {
+    const row = document.createElement("div");
+    row.className = "rule-row";
+
+    const name = document.createElement("input");
+    name.className = "rule-name";
+    name.value = rule.category;
+    name.addEventListener("change", () => {
+      rules.list[index].category = name.value.trim();
+    });
+
+    const words = document.createElement("input");
+    words.className = "rule-words";
+    words.value = rule.patterns.join(", ");
+    words.title = "Comma separated keywords";
+    words.addEventListener("change", () => {
+      rules.list[index].patterns = words.value
+        .split(",")
+        .map((word) => word.trim())
+        .filter((word) => word !== "");
+    });
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "danger";
+    remove.textContent = "✕";
+    remove.title = "Remove this rule";
+    remove.addEventListener("click", () => {
+      rules.list.splice(index, 1);
+      renderRules();
+    });
+
+    row.append(name, words, remove);
+    list.append(row);
+  });
+
+  $("rules-note").textContent = rules.custom
+    ? "Using the rules saved in this folder."
+    : "Using the built-in defaults. Save to keep your own version in this folder.";
+}
+
+async function loadRules() {
+  try {
+    const data = await api("/api/content-rules");
+    rules.list = data.rules ?? [];
+    rules.custom = data.custom ?? false;
+    rules.loaded = true;
+    renderRules();
+  } catch (error) {
+    showToast(`Could not load the content rules: ${error.message}`, false);
+  }
+}
+
+async function saveRulesAndReclassify() {
+  try {
+    const data = await api("/api/content-rules", {
+      method: "POST",
+      body: JSON.stringify({ rules: rules.list.filter((rule) => rule.category && rule.patterns.length > 0) }),
+    });
+    rules.list = data.rules;
+    rules.custom = true;
+    renderRules();
+    showToast("Rules saved. Classify again to apply them.", false);
+  } catch (error) {
+    showToast(`Could not save the rules: ${error.message}`, false);
+  }
+}
+
+$("rules-toggle").addEventListener("click", async () => {
+  const panel = $("rules-panel");
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden") && !rules.loaded) await loadRules();
+});
+
+$("rules-save").addEventListener("click", saveRulesAndReclassify);
+
+$("rules-add").addEventListener("click", () => {
+  const category = $("rules-new-name").value.trim();
+  const patterns = $("rules-new-words")
+    .value.split(",")
+    .map((word) => word.trim())
+    .filter((word) => word !== "");
+  if (category === "" || patterns.length === 0) {
+    showToast("A rule needs a category and at least one keyword.", false);
+    return;
+  }
+  rules.list.unshift({ category, patterns });
+  $("rules-new-name").value = "";
+  $("rules-new-words").value = "";
+  renderRules();
 });

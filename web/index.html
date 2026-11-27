@@ -16,31 +16,104 @@
       <div class="counters" id="counters"></div>
     </header>
 
-    <nav class="menu" id="menu">
+    <nav class="menu">
+      <div class="tabs" id="tabs" role="tablist">
+        <button class="tab" data-view="dashboard" role="tab" aria-selected="true">Home</button>
+        <button class="tab" data-view="duplicates" role="tab" aria-selected="false">Duplicates</button>
+        <button class="tab" data-view="classification" role="tab" aria-selected="false">Classification</button>
+      </div>
       <button id="folder-button" class="folder-button" type="button" title="Choose the folder to review">
         <span class="menu-label">Folder</span>
         <span id="folder-name" class="menu-value">Choose…</span>
         <span class="chevron" aria-hidden="true">▾</span>
       </button>
-      <button id="scan-button" type="button" class="primary" disabled>Scan folder</button>
-      <div class="scan-status" id="scan-status" hidden>
-        <div class="scan-bar"><div class="scan-fill" id="scan-fill"></div></div>
-        <span id="scan-text"></span>
-      </div>
     </nav>
 
-    <div class="toolbar">
-      <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
-      <select id="kind">
-        <option value="">All groups</option>
-        <option value="identical">Identical only</option>
-        <option value="near">Near duplicates only</option>
-      </select>
-      <button id="empty-trash" class="danger" type="button">Empty trash</button>
-    </div>
+    <!-- ------------------------------------------------------------ dashboard -->
+    <section class="view" id="view-dashboard">
+      <div class="welcome" id="welcome">
+        <h2>Start by choosing a folder</h2>
+        <p>Pick the folder that holds your videos. Nothing is read until you ask.</p>
+        <button class="primary" id="welcome-choose" type="button">Choose folder…</button>
+      </div>
 
-    <main id="groups" class="groups"></main>
-    <p id="empty" class="empty">Choose a folder to begin. Nothing is scanned until you ask.</p>
+      <div id="dashboard-body" class="hidden">
+        <div class="cards" id="dashboard-cards"></div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Duplicates</h3>
+            <button type="button" id="dash-scan">Scan folder</button>
+          </div>
+          <div class="scan-status" id="scan-status" hidden>
+            <div class="scan-bar"><div class="scan-fill" id="scan-fill"></div></div>
+            <span id="scan-text"></span>
+          </div>
+          <p class="note" id="dash-duplicates-note"></p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Classification</h3>
+            <button type="button" id="dash-classify">Classify folder</button>
+          </div>
+          <div class="scan-status" id="classify-status" hidden>
+            <div class="scan-bar"><div class="scan-fill" id="classify-fill"></div></div>
+            <span id="classify-text"></span>
+          </div>
+          <div id="dash-distribution" class="distribution"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ----------------------------------------------------------- duplicates -->
+    <section class="view hidden" id="view-duplicates">
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
+        <select id="kind">
+          <option value="">All groups</option>
+          <option value="identical">Identical only</option>
+          <option value="near">Near duplicates only</option>
+        </select>
+        <button id="empty-trash" class="danger" type="button">Empty trash</button>
+      </div>
+      <main id="groups" class="groups"></main>
+      <p id="empty" class="empty">Choose a folder to begin.</p>
+    </section>
+
+    <!-- -------------------------------------------------------- classification -->
+    <section class="view hidden" id="view-classification">
+      <div class="toolbar">
+        <input type="search" id="c-q" placeholder="Filter by file name or tag…" autocomplete="off" />
+        <select id="c-group">
+          <option value="content">Group by content</option>
+          <option value="source">Group by source</option>
+          <option value="resolution">Group by resolution</option>
+          <option value="orientation">Group by orientation</option>
+          <option value="length">Group by length</option>
+          <option value="tag">Group by tag</option>
+        </select>
+        <button id="classify-run" type="button" class="primary">Classify folder</button>
+        <button id="rules-toggle" type="button">Content rules</button>
+      </div>
+      <div class="rules-panel hidden" id="rules-panel">
+        <div class="rules-head">
+          <h3>Content rules</h3>
+          <span class="note" id="rules-note"></span>
+          <button id="rules-save" type="button" class="primary">Save rules</button>
+        </div>
+        <p class="note">Each rule matches whole words from the file name, in order: the first match wins. Edit the keywords, remove a rule, or add your own category.</p>
+        <div class="rules-list" id="rules-list"></div>
+        <div class="rules-add">
+          <input id="rules-new-name" type="text" placeholder="new category" />
+          <input id="rules-new-words" type="text" placeholder="keywords, comma separated" />
+          <button id="rules-add" type="button">Add rule</button>
+        </div>
+      </div>
+      <div class="tag-bar" id="tag-bar"></div>
+      <div id="c-body" class="c-body"></div>
+      <p id="c-empty" class="empty">Classify the folder to see where each video belongs.</p>
+    </section>
 
     <div id="toast" class="toast hidden">
       <span id="toast-text"></span>
@@ -53,20 +126,16 @@
           <h2 id="picker-title">Choose a folder</h2>
           <button id="picker-close" type="button" title="Close">✕</button>
         </div>
-
         <div class="recent-wrap">
           <p class="section-label">Recent</p>
           <div class="chips" id="picker-recent"></div>
         </div>
-
         <div class="path-row">
           <button id="picker-up" type="button" title="Parent folder">↑</button>
           <input id="picker-path" type="text" spellcheck="false" placeholder="Type or paste a folder path" />
           <button id="picker-go" type="button">Go</button>
         </div>
-
         <ul class="dir-list" id="picker-list"></ul>
-
         <div class="modal-foot">
           <span class="picker-note" id="picker-note"></span>
           <button id="picker-select" type="button" class="primary">Use this folder</button>
