@@ -8,10 +8,44 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { statePaths } from "./inventory.mjs";
+import { probeVideo } from "./mp4.mjs";
 import { writeReviewNotes, writeState } from "./organize.mjs";
 
 const LEGACY_DIR = "_duplicados";
 const LEGACY_MANIFEST = "restructure-manifest.json";
+
+const secs = (value) => {
+  if (!(value >= 1)) return null;
+  const total = Math.round(value);
+  return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, "0")}s`;
+};
+
+/**
+ * A legacy evidence sentence is only trusted when it does not contain the holes
+ * an older writer could leave (`undefined`, a bare `?`). When it is broken and
+ * the members still carry metadata, the sentence is rebuilt from them instead of
+ * propagating the defect into the new state.
+ */
+function resolveEvidence(legacyGroup, members, isIdentical) {
+  const legacy = typeof legacyGroup.evidence === "string" ? legacyGroup.evidence : "";
+  const broken = legacy === "" || /undefined|\b\?\b/.test(legacy);
+  if (!broken) return legacy;
+
+  if (isIdentical && legacyGroup.sha256) return `identical SHA-256 ${legacyGroup.sha256.slice(0, 16)}…`;
+
+  const durations = members.map((member) => member.duration).filter((value) => typeof value === "number" && value >= 1);
+  const withDims = members.find((member) => member.width && member.height);
+  if (durations.length === 0 || withDims === undefined) return legacy;
+
+  const sorted = durations.slice().sort((a, b) => a - b);
+  const representative = sorted[Math.floor(sorted.length / 2)];
+  const sizes = members.map((member) => member.size ?? 0).filter((size) => size > 0);
+  const ratio = sizes.length > 0 ? Math.max(...sizes) / Math.min(...sizes) : null;
+  return (
+    `same duration ~${secs(representative)} and resolution ${withDims.width}x${withDims.height}` +
+    (ratio === null ? "" : `, sizes within ${ratio.toFixed(2)}x`)
+  );
+}
 
 export function legacyManifestPath(root) {
   return join(root, LEGACY_DIR, LEGACY_MANIFEST);
@@ -44,13 +78,29 @@ export async function adoptLegacy(root, { apply = false } = {}) {
         skipped.push({ groupId: legacyGroup.id, name: member.name, reason: "missing" });
         continue;
       }
+      // A legacy manifest is not guaranteed to carry duration and resolution:
+      // an older writer could drop them. Reading the header here keeps the
+      // adopted state honest instead of inheriting a hole.
+      let duration = member.duration ?? null;
+      let width = member.width ?? null;
+      let height = member.height ?? null;
+      if (duration === null || width === null) {
+        try {
+          const probe = await probeVideo(from);
+          duration = duration ?? (typeof probe.duration === "number" ? Math.round(probe.duration * 10) / 10 : null);
+          width = width ?? probe.width;
+          height = height ?? probe.height;
+        } catch {
+          // unreadable: leave it unknown rather than inventing numbers
+        }
+      }
       members.push({
         name: member.name,
         size: member.size ?? null,
         mtimeMs: member.mtimeMs ?? null,
-        duration: member.duration ?? null,
-        width: member.width ?? null,
-        height: member.height ?? null,
+        duration,
+        width,
+        height,
         location: "review",
         _from: from,
       });
@@ -72,7 +122,7 @@ export async function adoptLegacy(root, { apply = false } = {}) {
       id,
       kind: isIdentical ? "identical" : "near",
       confidence: isIdentical ? "identical" : "likely",
-      evidence: legacyGroup.evidence ?? "",
+      evidence: resolveEvidence(legacyGroup, members, isIdentical),
       sha256: legacyGroup.sha256 ?? null,
       suggestion: suggestedMember?.name ?? members[0].name,
       legacyId: legacyGroup.id,
