@@ -159,7 +159,8 @@ video {
 .role.copy { color: var(--dim); }
 .file-name { flex: 1; word-break: break-all; font-size: 0.84rem; }
 .file-meta { color: var(--dim); font-size: 0.73rem; white-space: nowrap; }
-.file-actions { display: flex; }
+.file-actions { display: flex; gap: 0.35rem; }
+.file-actions button { padding: 0.4rem 0.7rem; font-size: 0.8rem; }
 
 .toast {
   position: fixed;

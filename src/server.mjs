@@ -52,7 +52,7 @@ function statsOf(state) {
     (sum, group) => sum + group.members.reduce((inner, member) => inner + (member.size ?? 0), 0),
     0,
   );
-  return { groups, files, trashed, trashedBytes, reviewBytes };
+  return { groups, files, trashed, trashedBytes, reviewBytes, freedBytes: state.freedBytes ?? 0 };
 }
 
 /** Serves a file with byte-range support so seeking works on huge videos. */
@@ -172,8 +172,12 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
         }
 
         // --------------------------------------------------------------- delete
+        // Two modes with different consequences: the default moves the file to
+        // the trash (undoable), `permanent` unlinks it and frees the space at
+        // once. The client is the one that asks for confirmation.
         if (route === "/api/delete") {
           const body = await readJsonBody(request);
+          const permanent = body.permanent === true;
           const state = await readState(root);
           const group = state.groups.find((entry) => entry.id === body.groupId);
           if (!group) return fail(response, 404, "no_group", `unknown group ${body.groupId}`);
@@ -182,41 +186,45 @@ export async function startServer({ root, port = 0, host = "127.0.0.1" } = {}) {
 
           const from = memberPath(root, group, member);
           if (!existsSync(from)) return fail(response, 409, "gone", "the file is no longer there");
-          const to = trashPath(root, group.id, member.name);
-          await mkdir(join(paths.trash, group.id), { recursive: true });
-          await rename(from, to);
 
-          const entry = {
-            groupId: group.id,
-            name: member.name,
-            size: member.size,
-            mtimeMs: member.mtimeMs,
-            duration: member.duration,
-            width: member.width,
-            height: member.height,
-            returnedToReview: false,
-            deletedAt: new Date().toISOString(),
-          };
-          state.trash.push(entry);
+          if (permanent) {
+            await rm(from, { force: true });
+            state.freedBytes = (state.freedBytes ?? 0) + (member.size ?? 0);
+          } else {
+            const to = trashPath(root, group.id, member.name);
+            await mkdir(join(paths.trash, group.id), { recursive: true });
+            await rename(from, to);
+            state.trash.push({
+              groupId: group.id,
+              name: member.name,
+              size: member.size,
+              mtimeMs: member.mtimeMs,
+              duration: member.duration,
+              width: member.width,
+              height: member.height,
+              deletedAt: new Date().toISOString(),
+            });
+          }
+
           group.members = group.members.filter((candidate) => candidate.name !== member.name);
 
           let settled = null;
           if (group.members.length === 1) {
             settled = await settleGroup(root, state, group);
-            const survivor = state.trash[state.trash.length - 1];
-            // The survivor left the review folder: undo must put it back where
-            // it is, which is now the media root.
-            for (const other of state.trash) {
-              if (settled && other.groupId === settled.groupId) other.returnedToReview = false;
-            }
-            void survivor;
           } else if (group.members.length === 0) {
             state.groups = state.groups.filter((candidate) => candidate.id !== group.id);
           }
 
           state.updatedAt = new Date().toISOString();
           await writeState(root, state);
-          return json(response, 200, { removed: member.name, settled, stats: statsOf(state), groups: state.groups });
+          return json(response, 200, {
+            removed: member.name,
+            permanent,
+            undone: permanent ? null : { groupId: group.id, name: member.name },
+            settled,
+            stats: statsOf(state),
+            groups: state.groups,
+          });
         }
 
         // ----------------------------------------------------------------- undo

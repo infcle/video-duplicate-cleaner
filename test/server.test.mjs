@@ -139,3 +139,73 @@ test("an unknown route is a 404 with a json body", async () => {
   const body = await response.json();
   assert.equal(body.error.code, "not_found");
 });
+
+test("permanent delete frees the space at once and is not undoable", async () => {
+  const { root: tempRoot } = { root }; // eslint-disable-line no-unused-vars
+  void tempRoot;
+  const fresh = await mkdtemp(join(tmpdir(), "vdc-perm-"));
+  for (const name of ["p1.mp4", "p2.mp4"]) {
+    await writeSyntheticVideo(join(fresh, name), { duration: 9, fillerBytes: 1800 });
+  }
+  const analysis = await analyze(fresh, { headTailBytes: 64, probeConcurrency: 2, hashConcurrency: 1 });
+  await organize(fresh, analysis, { apply: true });
+
+  const local = await startServer({ root: fresh });
+  try {
+    const page = await (await fetch(`${local.url}`)).text();
+    const localToken = /name="vdc-token" content="([^"]+)"/.exec(page)?.[1];
+    const state = await (await fetch(`${local.url}api/state`)).json();
+    const group = state.groups[0];
+    const victim = group.members[0];
+
+    const response = await fetch(`${local.url}api/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vdc-token": localToken },
+      body: JSON.stringify({ groupId: group.id, name: victim.name, permanent: true }),
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(body.permanent, true);
+    assert.equal(body.undone, null, "a permanent delete must not offer undo");
+    assert.equal(body.stats.trashed, 0, "nothing lands in the trash");
+    assert.ok(body.stats.freedBytes > 0, "the freed bytes are reported");
+    assert.equal(body.stats.freedBytes, victim.size);
+  } finally {
+    await local.close();
+    await rm(fresh, { recursive: true, force: true });
+  }
+});
+
+test("undo after a permanent delete is impossible", async () => {
+  const fresh = await mkdtemp(join(tmpdir(), "vdc-perm2-"));
+  for (const name of ["q1.mp4", "q2.mp4"]) {
+    await writeSyntheticVideo(join(fresh, name), { duration: 5, fillerBytes: 1200 });
+  }
+  const analysis = await analyze(fresh, { headTailBytes: 64, probeConcurrency: 2, hashConcurrency: 1 });
+  await organize(fresh, analysis, { apply: true });
+
+  const local = await startServer({ root: fresh });
+  try {
+    const page = await (await fetch(`${local.url}`)).text();
+    const localToken = /name="vdc-token" content="([^"]+)"/.exec(page)?.[1];
+    const state = await (await fetch(`${local.url}api/state`)).json();
+    const group = state.groups[0];
+
+    await fetch(`${local.url}api/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vdc-token": localToken },
+      body: JSON.stringify({ groupId: group.id, name: group.members[0].name, permanent: true }),
+    });
+
+    const undo = await fetch(`${local.url}api/undo`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vdc-token": localToken },
+      body: JSON.stringify({ groupId: group.id, name: group.members[0].name }),
+    });
+    assert.equal(undo.status, 404, "there is nothing in the trash to restore");
+  } finally {
+    await local.close();
+    await rm(fresh, { recursive: true, force: true });
+  }
+});

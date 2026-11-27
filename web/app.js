@@ -44,7 +44,8 @@ function renderCounters() {
     { label: "groups", value: stats.groups },
     { label: "files", value: stats.files },
     { label: "in review", value: gb(stats.reviewBytes) },
-    { label: "in trash", value: `${stats.trashed} · ${gb(stats.trashedBytes)}`, cls: "freed" },
+    { label: "in trash", value: `${stats.trashed} · ${gb(stats.trashedBytes)}` },
+    { label: "freed", value: gb(stats.freedBytes ?? 0), cls: "freed" },
   ];
   for (const entry of entries) {
     const node = document.createElement("div");
@@ -129,13 +130,21 @@ function buildGroup(group) {
 
     const actions = document.createElement("div");
     actions.className = "file-actions";
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "danger";
-    remove.textContent = "Delete";
-    remove.title = "Move this file to the trash (undoable)";
-    remove.addEventListener("click", () => deleteMember(group, member, remove));
-    actions.append(remove);
+
+    const trash = document.createElement("button");
+    trash.type = "button";
+    trash.textContent = "Trash";
+    trash.title = "Move this file to the trash. You can undo it.";
+    trash.addEventListener("click", () => deleteMember(group, member, trash, false));
+
+    const purge = document.createElement("button");
+    purge.type = "button";
+    purge.className = "danger";
+    purge.textContent = "Delete";
+    purge.title = "Delete this file permanently. This cannot be undone.";
+    purge.addEventListener("click", () => deleteMember(group, member, purge, true));
+
+    actions.append(trash, purge);
 
     row.append(main, actions);
     files.append(row);
@@ -180,14 +189,29 @@ function stopPlayback(video, now, stop, section) {
   now.textContent = "Stopped. The file is released.";
 }
 
-async function deleteMember(group, member, button) {
+async function deleteMember(group, member, button, permanent) {
+  if (permanent) {
+    const confirmed = window.confirm(
+      `Delete permanently:\n\n${member.name}\n${mb(member.size)}\n\nThis cannot be undone and the space is freed at once.`,
+    );
+    if (!confirmed) return;
+  }
+
   button.disabled = true;
   try {
-    const result = await api("/api/delete", { method: "POST", body: JSON.stringify({ groupId: group.id, name: member.name }) });
-    state.lastDeleted = { groupId: group.id, name: member.name };
+    const result = await api("/api/delete", {
+      method: "POST",
+      body: JSON.stringify({ groupId: group.id, name: member.name, permanent }),
+    });
+    state.lastDeleted = result.undone ?? null;
     state.groups = result.groups;
     state.stats = result.stats;
-    showToast(result.settled ? `Deleted ${member.name}. ${result.settled.name} returned to the media folder.` : `Deleted ${member.name}.`, true);
+    const settledNote = result.settled ? ` ${result.settled.name} returned to the media folder.` : "";
+    if (permanent) {
+      showToast(`Deleted ${member.name} for good (${mb(member.size)} freed).${settledNote}`, false);
+    } else {
+      showToast(`Moved ${member.name} to the trash.${settledNote}`, true);
+    }
     renderAll();
   } catch (error) {
     showToast(`Could not delete: ${error.message}`, false);
