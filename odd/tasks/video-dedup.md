@@ -36,6 +36,14 @@ S16. For each file the tool reports every candidate possibility it found, graded
 
 S17. A duration cluster is only expanded into pairwise possibilities when it is small enough to be reviewable; larger clusters are reported as a cluster summary so the interface never floods the user with noise.
 
+S18. Deleting a file offers two distinct actions: send to trash (recoverable through Undo until the trash is emptied) and delete permanently (immediate, irreversible, always behind a confirmation naming the file and its size). The interface never performs a permanent delete without that confirmation.
+
+S19. A permanent delete frees space immediately and is counted separately from the trash, so the interface can report bytes freed for good next to bytes waiting in the trash.
+
+S20. Undo is offered only for a trash deletion. The interface never shows an undo affordance for an operation that cannot be undone.
+
+S21. The project documents its architecture, its language and runtime, and how to run it, in the repository itself, and that documentation is kept current with the code.
+
 ## Tasks
 
 | ID | Spec | Route | Commit |
@@ -47,6 +55,8 @@ S17. A duration cluster is only expanded into pairwise possibilities when it is 
 | T5 | S7, S8, S9, S13 | inline | web interface: player, stop, delete, undo, live counters |
 | T6 | all | inline | README, tests, publish to GitHub |
 | T7 | S14, S15, S16, S17 | inline | N-way groups, duration criterion, graded candidate possibilities |
+| T8 | S18-S20 | inline | permanent delete alongside trash, separate freed counter |
+| T9 | S21 | inline | ARCHITECTURE.md plus run instructions in the README |
 
 ## Log
 
@@ -57,3 +67,5 @@ L2 (user, verbatim): "con su respectivo readme"
 L3 (user decisions): project path `G:\Centralizado\video-dedup`; repository name `video-duplicate-cleaner`; visibility public; the Stop control stops playback.
 
 L4 (user, verbatim): "tambein ese programa debe analizar si existe mas de una posibilidad, ya que puede que hay ams de un video, tambien analiza el tiempo ya que pued e ser otra alternativa"
+
+L5 (user, verbatim): "quisiera tener la opcion de elimar definitiamente o enviar a la papelera, y tambien en el codigo que estamos usando, la arquitectura , el lenguaje y como levantar el proyecto"

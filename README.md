@@ -73,9 +73,13 @@ Open the URL it prints. For each group you get:
 
 - **a player** — click any copy to play it, `Stop` releases the file
 - **duration and resolution** as the browser reports them, to compare at a glance
-- **Delete** — moves that copy to a trash folder, one click, undoable
-- **Empty trash** — the only destructive action, and it asks for confirmation
-- **live counters** — groups left, files left, bytes in review, bytes in trash
+- **Trash** — moves that copy to a trash folder, one click, undoable
+- **Delete** — removes it permanently after a confirmation; the space is freed
+  at once
+- **Empty trash** — reclaims the space held by everything you trashed, and asks
+  for confirmation
+- **live counters** — groups left, files left, bytes in review, bytes in trash,
+  bytes freed for good
 
 When a group drops to a single copy, that copy returns to your media folder
 automatically and the group leaves the list. You never leave a file stranded in
@@ -93,8 +97,9 @@ vdc adopt  /path/to/videos    # take over a legacy _duplicados layout
 
 This tool deletes files, so the defaults assume a mistake will happen.
 
-- **Delete is reversible.** It renames into `.vdc/trash/`; `Undo` on the toast
-  puts the file back. Only `Empty trash` removes bytes, and it asks first.
+- **Two kinds of delete.** `Trash` renames the file into `.vdc/trash/` and shows
+  an `Undo` toast; `Delete` unlinks it permanently and asks first, naming the
+  file and its size. Only those two and `Empty trash` remove bytes.
 - **Loopback only.** The server binds to `127.0.0.1`, never to a network address.
 - **Path containment.** Every path a request names is resolved against the media
   root; `..`, absolute paths and symlinks that point outside are refused.
@@ -118,15 +123,21 @@ keep it while you are deciding.
 - A duration cluster is only expanded into pairwise possibilities when it is
   small enough to review; larger ones stay summarised.
 
+## Documentation
+
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** — the language and runtime, the layers
+  and data flow, every module's job, the HTTP API, the security model, the
+  invariants, and how to run and extend the project.
+
 ## Development
 
 ```bash
 npm test
 ```
 
-31 tests cover the container parser, the grouping rules, the path guard and the
-HTTP layer, including byte-range responses and the refusal of unauthenticated
-mutations. Tests build their own synthetic media fixtures, so nothing depends on
+33 tests cover the container parser, the grouping rules, the path guard and the
+HTTP layer, including byte-range responses, permanent delete, and the refusal of
+unauthenticated mutations. Tests build their own synthetic media fixtures, so nothing depends on
 real footage.
 
 ```bash
