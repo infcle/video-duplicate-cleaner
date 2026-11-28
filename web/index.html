@@ -16,18 +16,76 @@
       <div class="counters" id="counters"></div>
     </header>
 
-    <nav class="menu">
-      <div class="tabs" id="tabs" role="tablist">
-        <button class="tab" data-view="dashboard" role="tab" aria-selected="true">Home</button>
-        <button class="tab" data-view="duplicates" role="tab" aria-selected="false">Duplicates</button>
-        <button class="tab" data-view="classification" role="tab" aria-selected="false">Classification</button>
+    <!-- One sticky header holds the menu and the controls of the active view, so
+         they cannot overlap each other and never scroll away. -->
+    <div class="sticky-head">
+      <nav class="menu">
+        <div class="tabs" id="tabs" role="tablist">
+          <button class="tab" data-view="dashboard" role="tab" aria-selected="true">Home</button>
+          <button class="tab" data-view="duplicates" role="tab" aria-selected="false">Duplicates</button>
+          <button class="tab" data-view="classification" role="tab" aria-selected="false">Classification</button>
+        </div>
+        <button id="folder-button" class="folder-button" type="button" title="Choose the folder to review">
+          <span class="menu-label">Folder</span>
+          <span id="folder-name" class="menu-value">Choose…</span>
+          <span class="chevron" aria-hidden="true">▾</span>
+        </button>
+      </nav>
+
+      <div class="view-controls" id="controls-duplicates">
+        <div class="bulk-bar" id="bulk-bar">
+          <label class="bulk-all"><input type="checkbox" id="select-all" /> <span>Select all shown</span></label>
+          <span class="bulk-count" id="bulk-count">none selected</span>
+          <button id="bulk-trash" type="button" disabled>Trash selected</button>
+          <button id="bulk-delete" type="button" class="danger" disabled>Delete selected</button>
+          <label class="switch" title="Show the full path of every file">
+            <input type="checkbox" id="paths-toggle" checked />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-label" id="paths-label">Paths</span>
+          </label>
+          <label class="switch" title="Generate a cover frame for each group. Turning it off stops reads from the disk.">
+            <input type="checkbox" id="covers-toggle" checked />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-label" id="covers-label">Covers</span>
+          </label>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
+          <select id="kind">
+            <option value="">All groups</option>
+            <option value="identical">Identical only</option>
+            <option value="near">Near duplicates only</option>
+          </select>
+          <button id="rescan" type="button" class="primary">Scan again</button>
+          <button id="empty-trash" class="danger" type="button">Empty trash</button>
+        </div>
+        <div class="scan-status" id="rescan-status" hidden>
+          <div class="scan-bar"><div class="scan-fill" id="rescan-fill"></div></div>
+          <span id="rescan-text"></span>
+        </div>
       </div>
-      <button id="folder-button" class="folder-button" type="button" title="Choose the folder to review">
-        <span class="menu-label">Folder</span>
-        <span id="folder-name" class="menu-value">Choose…</span>
-        <span class="chevron" aria-hidden="true">▾</span>
-      </button>
-    </nav>
+
+      <div class="view-controls hidden" id="controls-classification">
+        <div class="toolbar">
+          <input type="search" id="c-q" placeholder="Filter by file name or tag…" autocomplete="off" />
+          <select id="c-group">
+            <option value="content">Group by content</option>
+            <option value="source">Group by source</option>
+            <option value="resolution">Group by resolution</option>
+            <option value="orientation">Group by orientation</option>
+            <option value="length">Group by length</option>
+            <option value="tag">Group by tag</option>
+          </select>
+          <button id="classify-run" type="button" class="primary">Classify folder</button>
+          <label class="switch" title="Show the full path of every file">
+            <input type="checkbox" id="c-paths-toggle" checked />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-label" id="c-paths-label">Paths</span>
+          </label>
+          <button id="rules-toggle" type="button">Content rules</button>
+        </div>
+      </div>
+    </div>
 
     <!-- ------------------------------------------------------------ dashboard -->
     <section class="view" id="view-dashboard">
@@ -68,60 +126,12 @@
 
     <!-- ----------------------------------------------------------- duplicates -->
     <section class="view hidden" id="view-duplicates">
-      <div class="bulk-bar" id="bulk-bar">
-        <label class="bulk-all"><input type="checkbox" id="select-all" /> <span>Select all shown</span></label>
-        <span class="bulk-count" id="bulk-count">none selected</span>
-        <button id="bulk-trash" type="button" disabled>Trash selected</button>
-        <button id="bulk-delete" type="button" class="danger" disabled>Delete selected</button>
-        <label class="switch" title="Show the full path of every file">
-          <input type="checkbox" id="paths-toggle" checked />
-          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          <span class="switch-label" id="paths-label">Paths</span>
-        </label>
-        <label class="switch" title="Generate a cover frame for each group. Turning it off stops reads from the disk.">
-          <input type="checkbox" id="covers-toggle" checked />
-          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          <span class="switch-label" id="covers-label">Covers</span>
-        </label>
-      </div>
-      <div class="toolbar">
-        <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
-        <select id="kind">
-          <option value="">All groups</option>
-          <option value="identical">Identical only</option>
-          <option value="near">Near duplicates only</option>
-        </select>
-        <button id="rescan" type="button" class="primary">Scan again</button>
-        <button id="empty-trash" class="danger" type="button">Empty trash</button>
-      </div>
-      <div class="scan-status" id="rescan-status" hidden>
-        <div class="scan-bar"><div class="scan-fill" id="rescan-fill"></div></div>
-        <span id="rescan-text"></span>
-      </div>
       <main id="groups" class="groups"></main>
       <p id="empty" class="empty">Choose a folder to begin.</p>
     </section>
 
     <!-- -------------------------------------------------------- classification -->
     <section class="view hidden" id="view-classification">
-      <div class="toolbar">
-        <input type="search" id="c-q" placeholder="Filter by file name or tag…" autocomplete="off" />
-        <select id="c-group">
-          <option value="content">Group by content</option>
-          <option value="source">Group by source</option>
-          <option value="resolution">Group by resolution</option>
-          <option value="orientation">Group by orientation</option>
-          <option value="length">Group by length</option>
-          <option value="tag">Group by tag</option>
-        </select>
-        <button id="classify-run" type="button" class="primary">Classify folder</button>
-        <label class="switch" title="Show the full path of every file">
-          <input type="checkbox" id="c-paths-toggle" checked />
-          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          <span class="switch-label" id="c-paths-label">Paths</span>
-        </label>
-        <button id="rules-toggle" type="button">Content rules</button>
-      </div>
       <div class="rules-panel hidden" id="rules-panel">
         <div class="rules-head">
           <h3>Content rules</h3>

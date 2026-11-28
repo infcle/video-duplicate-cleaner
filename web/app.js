@@ -153,6 +153,10 @@ function setView(view) {
   $("view-dashboard").classList.toggle("hidden", view !== "dashboard");
   $("view-duplicates").classList.toggle("hidden", view !== "duplicates");
   $("view-classification").classList.toggle("hidden", view !== "classification");
+  // Only the controls of the visible view live in the sticky header, so it never
+  // shows options that do not apply.
+  $("controls-duplicates").classList.toggle("hidden", view !== "duplicates");
+  $("controls-classification").classList.toggle("hidden", view !== "classification");
   if (view === "classification" && classification.entries.length === 0) loadClassification();
 }
 

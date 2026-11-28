@@ -57,9 +57,6 @@ h1 { font-size: clamp(1.05rem, 0.8vw + 0.85rem, 1.35rem); margin: 0 0 0.2rem; }
 .counter.freed b { color: var(--ok); }
 
 .toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   gap: 0.6rem;
   flex-wrap: wrap;
@@ -240,9 +237,6 @@ video {
 /* ------------------------------------------------------------------ menu bar */
 
 .menu {
-  position: sticky;
-  top: 0;
-  z-index: 6;
   display: flex;
   gap: 0.6rem;
   align-items: center;
@@ -713,3 +707,30 @@ video:not([poster]) { background: linear-gradient(135deg, #141416, #1c1c20); }
 @media (prefers-reduced-motion: reduce) {
   .switch-track, .switch-thumb { transition: none; }
 }
+
+/* ------------------------------------------------------------- sticky head */
+
+/* One sticky container holds the menu and the controls of the active view.
+   Previously the menu and the toolbar were both sticky at top: 0 and slid over
+   each other; stacking them here removes the need for magic offsets. */
+.sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg);
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 8px 16px -12px rgba(0, 0, 0, 0.9);
+}
+
+.sticky-head .menu { margin: 0 auto; border-bottom: none; }
+.sticky-head .toolbar { margin: 0; padding-top: 0.3rem; padding-bottom: 0.3rem; }
+.sticky-head .bulk-bar { margin-bottom: 0.4rem; padding-top: 0.45rem; padding-bottom: 0.45rem; }
+.sticky-head .scan-status { padding-bottom: 0.3rem; }
+
+.view-controls.hidden { display: none !important; }
+
+/* Keep anchored scrolling from hiding a group under the sticky header. */
+.groups .group, .c-section { scroll-margin-top: 9rem; }
