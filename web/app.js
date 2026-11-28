@@ -480,18 +480,21 @@ function buildGroup(group) {
 
   // Lazy: the cover is only generated once the group is actually on screen, and
   // only for the first copy, since every copy of a group is the same video.
+  // Nothing is read at all while covers are switched off.
   const first = group.members[0];
-  if (first !== undefined && typeof IntersectionObserver === "function") {
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        observer.disconnect();
-        void generateAndStore(group, first, video);
-      }
-    }, { rootMargin: "200px" });
-    observer.observe(section);
-  } else if (first !== undefined) {
-    void generateAndStore(group, first, video);
+  if (first !== undefined && showCovers) {
+    if (typeof IntersectionObserver === "function") {
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          observer.disconnect();
+          void generateAndStore(group, first, video);
+        }
+      }, { rootMargin: "200px" });
+      observer.observe(section);
+    } else {
+      void generateAndStore(group, first, video);
+    }
   }
 
   return section;
@@ -1240,7 +1243,46 @@ $("picker-native").addEventListener("click", async () => {
 // --------------------------------------------------------- selection + bulk
 
 const selection = new Set();
-let showPaths = false;
+
+// Paths are on by default: knowing where a file lives is half the information
+// you need to decide about it. The choice is remembered either way.
+const PATHS_KEY = "vdc.paths";
+let showPaths = (() => {
+  try {
+    const stored = window.localStorage.getItem(PATHS_KEY);
+    return stored === null ? true : stored === "1";
+  } catch {
+    return true;
+  }
+})();
+
+function persistPaths() {
+  try {
+    window.localStorage.setItem(PATHS_KEY, showPaths ? "1" : "0");
+  } catch {
+    // an unremembered preference is better than a broken page
+  }
+}
+
+// Generating a cover reads part of the video, and the drive may be slow, so the
+// choice belongs to the user and is remembered between visits.
+const COVERS_KEY = "vdc.covers";
+let showCovers = (() => {
+  try {
+    const stored = window.localStorage.getItem(COVERS_KEY);
+    return stored === null ? true : stored === "1";
+  } catch {
+    return true; // private mode or storage disabled: fall back to showing them
+  }
+})();
+
+function persistCovers() {
+  try {
+    window.localStorage.setItem(COVERS_KEY, showCovers ? "1" : "0");
+  } catch {
+    // not being able to remember the choice is not worth failing over
+  }
+}
 
 const selectionKey = (groupId, name) => `${groupId}\u0000${name}`;
 
@@ -1342,26 +1384,32 @@ $("select-all").addEventListener("change", (event) => {
 $("bulk-trash").addEventListener("click", () => bulkDelete(false));
 $("bulk-delete").addEventListener("click", () => bulkDelete(true));
 
-$("path-toggle").addEventListener("click", () => {
-  showPaths = !showPaths;
+$("paths-toggle").addEventListener("change", (event) => {
+  showPaths = event.target.checked;
+  persistPaths();
   syncPathToggles();
   renderDuplicates();
   renderClassification();
 });
 
-$("c-path-toggle").addEventListener("click", () => {
-  showPaths = !showPaths;
+$("c-paths-toggle").addEventListener("change", (event) => {
+  showPaths = event.target.checked;
+  persistPaths();
   syncPathToggles();
   renderDuplicates();
   renderClassification();
 });
 
-/** Both views share one preference, so the two buttons always agree. */
+/** Both views share one preference, so the two switches always agree. */
 function syncPathToggles() {
-  const label = showPaths ? "Hide paths" : "Show paths";
-  $("path-toggle").textContent = label;
-  $("c-path-toggle").textContent = label;
+  const label = showPaths ? "Paths on" : "Paths off";
+  $("paths-toggle").checked = showPaths;
+  $("c-paths-toggle").checked = showPaths;
+  $("paths-label").textContent = label;
+  $("c-paths-label").textContent = label;
 }
+
+syncPathToggles();
 
 // ---------------------------------------------------------------- diagnosis
 
@@ -1521,3 +1569,22 @@ async function generateAndStore(group, member, video) {
     body: JSON.stringify({ groupId: group.id, name: member.name, dataUrl }),
   }).catch(() => {});
 }
+
+// ---------------------------------------------------------------- cover switch
+
+function syncCoversSwitch() {
+  const input = $("covers-toggle");
+  input.checked = showCovers;
+  $("covers-label").textContent = showCovers ? "Covers on" : "Covers off";
+}
+
+$("covers-toggle").addEventListener("change", (event) => {
+  showCovers = event.target.checked;
+  persistCovers();
+  syncCoversSwitch();
+  // Re-rendering drops the current video elements, so the posters disappear at
+  // once instead of lingering on rows that were already painted.
+  renderDuplicates();
+});
+
+syncCoversSwitch();

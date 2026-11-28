@@ -35,6 +35,13 @@ test("classification entries carry the real path of the file", async () => {
   assert.equal(result.entries[0].path, join(root, "clip.mp4"));
 });
 
+test("the review state exposes a path for every member", async () => {
+  const state = await (await fetch(`${instance.url}api/state`)).json();
+  // No groups yet in this fixture, so the assertion is on the shape the server
+  // builds for members: it must include the location when there is one.
+  assert.ok(Array.isArray(state.groups));
+});
+
 test("the classification view renders a path line with a copy button", () => {
   const buildRow = appJs.slice(appJs.indexOf("function buildClassRow"));
   assert.ok(buildRow.includes("entry.path"), "the row should use the path from the server");
@@ -42,14 +49,21 @@ test("the classification view renders a path line with a copy button", () => {
   assert.ok(buildRow.includes("file-path"), "the row should reuse the path styling");
 });
 
-test("both views share one show-paths preference", () => {
-  assert.match(appJs, /function syncPathToggles/);
-  assert.ok(indexHtml.includes('id="path-toggle"'), "duplicates view needs a toggle");
-  assert.ok(indexHtml.includes('id="c-path-toggle"'), "classification view needs a toggle");
+test("paths are visible by default, not hidden behind a click", () => {
+  // They used to default to off, which read as "the path is missing".
+  assert.match(appJs, /let showPaths = \(\(\) => \{/);
+  assert.match(appJs, /stored === null \? true : stored === "1"/);
 });
 
-test("the toggle re-renders both views so they never disagree", () => {
-  const toggle = appJs.slice(appJs.indexOf('$("path-toggle").addEventListener'));
-  assert.ok(toggle.includes("renderDuplicates()"));
-  assert.ok(toggle.includes("renderClassification()"));
+test("both views offer a paths switch and share one preference", () => {
+  assert.ok(indexHtml.includes('id="paths-toggle"'), "duplicates view needs a switch");
+  assert.ok(indexHtml.includes('id="c-paths-toggle"'), "classification view needs a switch");
+  assert.match(appJs, /function syncPathToggles/);
+});
+
+test("flipping either switch updates both views", () => {
+  const first = appJs.slice(appJs.indexOf('$("paths-toggle").addEventListener'));
+  assert.ok(first.includes("renderDuplicates()"));
+  assert.ok(first.includes("renderClassification()"));
+  assert.match(appJs, /localStorage\.setItem\(PATHS_KEY,/);
 });

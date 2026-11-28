@@ -665,3 +665,51 @@ button.ghost:hover { color: var(--txt); }
 
 /* A cover stands in for the first frame until you press play. */
 video:not([poster]) { background: linear-gradient(135deg, #141416, #1c1c20); }
+
+/* ------------------------------------------------------------------ switch */
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  user-select: none;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--dim);
+  font-size: var(--text-xs);
+}
+.switch:hover { color: var(--txt); border-color: #3d3d42; }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+
+.switch-track {
+  position: relative;
+  display: inline-block;
+  width: 2rem;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: #2a2a2e;
+  border: 1px solid var(--line);
+  transition: background 0.16s, border-color 0.16s;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  background: #8a8a8a;
+  transition: transform 0.16s, background 0.16s;
+}
+
+.switch input:checked + .switch-track { background: #1d3a52; border-color: #2d4a63; }
+.switch input:checked + .switch-track .switch-thumb { transform: translateX(0.95rem); background: var(--acc); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--acc); outline-offset: 2px; }
+.switch input:checked ~ .switch-label { color: #cfe6ff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-track, .switch-thumb { transition: none; }
+}

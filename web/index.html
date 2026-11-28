@@ -73,7 +73,16 @@
         <span class="bulk-count" id="bulk-count">none selected</span>
         <button id="bulk-trash" type="button" disabled>Trash selected</button>
         <button id="bulk-delete" type="button" class="danger" disabled>Delete selected</button>
-        <button id="path-toggle" type="button" class="ghost">Show paths</button>
+        <label class="switch" title="Show the full path of every file">
+          <input type="checkbox" id="paths-toggle" checked />
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-label" id="paths-label">Paths</span>
+        </label>
+        <label class="switch" title="Generate a cover frame for each group. Turning it off stops reads from the disk.">
+          <input type="checkbox" id="covers-toggle" checked />
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-label" id="covers-label">Covers</span>
+        </label>
       </div>
       <div class="toolbar">
         <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
@@ -106,7 +115,11 @@
           <option value="tag">Group by tag</option>
         </select>
         <button id="classify-run" type="button" class="primary">Classify folder</button>
-        <button id="c-path-toggle" type="button" class="ghost">Show paths</button>
+        <label class="switch" title="Show the full path of every file">
+          <input type="checkbox" id="c-paths-toggle" checked />
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-label" id="c-paths-label">Paths</span>
+        </label>
         <button id="rules-toggle" type="button">Content rules</button>
       </div>
       <div class="rules-panel hidden" id="rules-panel">
