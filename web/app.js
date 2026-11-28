@@ -743,7 +743,29 @@ function buildClassRow(entry) {
   meta.textContent = [mb(entry.size), secs(entry.duration), entry.width ? `${entry.width}x${entry.height}` : null]
     .filter(Boolean)
     .join(" · ");
-  main.append(name, meta);
+
+  // Where the file actually lives, so it can be opened with a desktop player or
+  // found in Explorer without guessing.
+  const path = document.createElement("span");
+  path.className = "file-path";
+  path.hidden = !showPaths;
+  const pathText = document.createElement("span");
+  pathText.textContent = entry.path ?? "(path unknown)";
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "path-copy";
+  copy.textContent = "Copy path";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(entry.path ?? "");
+      showToast("Path copied to the clipboard.", false, "ok");
+    } catch {
+      showToast(`Path: ${entry.path ?? "unknown"}`, false);
+    }
+  });
+  path.append(pathText, copy);
+
+  main.append(name, meta, path);
 
   const axes = document.createElement("div");
   axes.className = "c-axes";
@@ -1322,9 +1344,24 @@ $("bulk-delete").addEventListener("click", () => bulkDelete(true));
 
 $("path-toggle").addEventListener("click", () => {
   showPaths = !showPaths;
-  $("path-toggle").textContent = showPaths ? "Hide paths" : "Show paths";
+  syncPathToggles();
   renderDuplicates();
+  renderClassification();
 });
+
+$("c-path-toggle").addEventListener("click", () => {
+  showPaths = !showPaths;
+  syncPathToggles();
+  renderDuplicates();
+  renderClassification();
+});
+
+/** Both views share one preference, so the two buttons always agree. */
+function syncPathToggles() {
+  const label = showPaths ? "Hide paths" : "Show paths";
+  $("path-toggle").textContent = label;
+  $("c-path-toggle").textContent = label;
+}
 
 // ---------------------------------------------------------------- diagnosis
 

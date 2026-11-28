@@ -74,6 +74,7 @@ export async function classifyRoot(root, { onProgress = () => {}, overrides = {}
     const classification = classify(file.name, probe, overrides[file.name] ?? null, content.category);
     entries.push({
       name: file.name,
+      path: join(root, file.name),
       size: file.size,
       mtimeMs: file.mtimeMs,
       duration: probe.duration,
