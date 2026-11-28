@@ -9,7 +9,7 @@
 //
 // The active folder is session state, not a startup argument, so the interface
 // can offer a picker and a rescan without restarting the process.
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -243,6 +243,13 @@ export async function startServer({
   const activeStreams = new Map();
 
   const paths = () => statePaths(session.root);
+
+  // Thumbnails are generated in the browser (no ffmpeg needed) and cached here,
+  // keyed by name+size+mtime so a touched file gets a fresh frame.
+  const thumbDir = () => join(statePaths(session.root).base, "thumbs");
+  const thumbKey = (member) =>
+    createHash("sha1").update(`${member.name}|${member.size ?? 0}|${member.mtimeMs ?? 0}`).digest("hex");
+  const thumbPath = (member) => join(thumbDir(), `${thumbKey(member)}.jpg`);
   const requireRoot = () => {
     if (session.root === null) {
       const error = new Error("no active folder yet");
@@ -465,6 +472,27 @@ export async function startServer({
         return json(response, 200, scan);
       }
 
+      // ---------------------------------------------------------- thumbnails
+      // The frame is produced by the browser and cached here, so the same video
+      // is only decoded once. Absent means "generate it".
+      if (route === "/api/thumb" && request.method === "GET") {
+        if (session.root === null) return fail(response, 409, "no_root", "choose a folder first");
+        const state = await readState(session.root);
+        const group = state.groups.find((entry) => entry.id === url.searchParams.get("groupId"));
+        const member = group?.members.find((entry) => entry.name === url.searchParams.get("name"));
+        if (member === undefined) return fail(response, 404, "no_member", "unknown file");
+        const file = thumbPath(member);
+        if (!existsSync(file)) return fail(response, 404, "no_thumb", "no thumbnail cached yet");
+        const body = await readFile(file);
+        response.writeHead(200, {
+          "content-type": "image/jpeg",
+          "content-length": body.length,
+          "cache-control": "no-store",
+        });
+        response.end(body);
+        return;
+      }
+
       if (route === "/api/content-rules" && request.method === "GET") {
         if (session.root === null) return json(response, 200, { rules: DEFAULT_RULES, custom: false });
         return json(response, 200, { rules: await loadRules(session.root), custom: await hasCustomRules(session.root) });
@@ -605,6 +633,20 @@ export async function startServer({
           });
         }
 
+
+        // ------------------------------------------------------ thumbnail save
+        if (route === "/api/thumb") {
+          const body = await readJsonBody(request, 4 * 1024 * 1024);
+          const state = await readState(activeRoot);
+          const group = state.groups.find((entry) => entry.id === body.groupId);
+          const member = group?.members.find((entry) => entry.name === body.name);
+          if (member === undefined) return fail(response, 404, "no_member", "unknown file");
+          const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(typeof body.dataUrl === "string" ? body.dataUrl : "");
+          if (match === null) return fail(response, 400, "bad_image", "expected a JPEG data URL");
+          await mkdir(thumbDir(), { recursive: true });
+          await writeFile(thumbPath(member), Buffer.from(match[1], "base64"));
+          return json(response, 200, { saved: true, key: thumbKey(member) });
+        }
 
         // ------------------------------------------------------ content rules
         if (route === "/api/content-rules") {

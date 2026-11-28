@@ -477,6 +477,23 @@ function buildGroup(group) {
 
   player.append(stage, files);
   section.append(title, evidence, player);
+
+  // Lazy: the cover is only generated once the group is actually on screen, and
+  // only for the first copy, since every copy of a group is the same video.
+  const first = group.members[0];
+  if (first !== undefined && typeof IntersectionObserver === "function") {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.disconnect();
+        void generateAndStore(group, first, video);
+      }
+    }, { rootMargin: "200px" });
+    observer.observe(section);
+  } else if (first !== undefined) {
+    void generateAndStore(group, first, video);
+  }
+
   return section;
 }
 
@@ -1372,4 +1389,98 @@ function discardableBytes(items) {
     total += member?.size ?? 0;
   }
   return total;
+}
+
+// ------------------------------------------------------------------ thumbnails
+
+// The browser already decodes video, so a cover does not need ffmpeg: load the
+// file, seek a second in, draw that frame on a canvas. The result is cached on
+// the server so the same file is only decoded once, which matters on a slow
+// external drive holding a thousand videos.
+const thumbCache = new Map();
+
+function thumbnailFor(group, member) {
+  return new Promise((resolve) => {
+    const key = `${group.id}\u0000${member.name}`;
+    if (thumbCache.has(key)) {
+      resolve(thumbCache.get(key));
+      return;
+    }
+
+    const probe = document.createElement("video");
+    probe.preload = "auto";
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.crossOrigin = "same-origin";
+
+    let finished = false;
+    const done = (value) => {
+      if (finished) return;
+      finished = true;
+      probe.removeAttribute("src");
+      probe.load();
+      thumbCache.set(key, value);
+      resolve(value);
+    };
+
+    const timer = setTimeout(() => done(null), 12000);
+
+    probe.onloadeddata = () => {
+      // 10% in, so the frame is not a black intro card.
+      const target = Number.isFinite(probe.duration) && probe.duration > 2 ? Math.min(probe.duration * 0.1, 30) : 0.5;
+      probe.currentTime = target;
+    };
+
+    probe.onseeked = () => {
+      try {
+        const width = 320;
+        const ratio = probe.videoHeight > 0 ? probe.videoHeight / probe.videoWidth : 9 / 16;
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = Math.max(1, Math.round(width * ratio));
+        const context = canvas.getContext("2d");
+        context.drawImage(probe, 0, 0, canvas.width, canvas.height);
+        clearTimeout(timer);
+        done(canvas.toDataURL("image/jpeg", 0.72));
+      } catch {
+        clearTimeout(timer);
+        done(null); // a tainted canvas or a codec the browser cannot draw
+      }
+    };
+
+    probe.onerror = () => {
+      clearTimeout(timer);
+      done(null);
+    };
+
+    probe.src = `/media/${encodeURIComponent(group.id)}/${encodeURIComponent(member.name)}`;
+  });
+}
+
+async function generateAndStore(group, member, video) {
+  const key = `${group.id}\u0000${member.name}`;
+  try {
+    const cached = await fetch(`/api/thumb?groupId=${encodeURIComponent(group.id)}&name=${encodeURIComponent(member.name)}`);
+    if (cached.ok) {
+      const blob = await cached.blob();
+      const url = URL.createObjectURL(blob);
+      thumbCache.set(key, url);
+      if (video.isConnected) video.poster = url;
+      return;
+    }
+  } catch {
+    // no cache yet: fall through and generate
+  }
+
+  const dataUrl = await thumbnailFor(group, member);
+  if (dataUrl === null) {
+    video.classList.add("no-poster");
+    return;
+  }
+  if (video.isConnected) video.poster = dataUrl;
+  // Persist in the background; failing to cache is not worth interrupting the user.
+  void api("/api/thumb", {
+    method: "POST",
+    body: JSON.stringify({ groupId: group.id, name: member.name, dataUrl }),
+  }).catch(() => {});
 }

@@ -662,3 +662,6 @@ button.ghost:hover { color: var(--txt); }
 @media (prefers-reduced-motion: reduce) {
   .file.deleting, .file.removing, .counter.bump b { animation: none !important; }
 }
+
+/* A cover stands in for the first frame until you press play. */
+video:not([poster]) { background: linear-gradient(135deg, #141416, #1c1c20); }

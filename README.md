@@ -87,6 +87,8 @@ Open the URL it prints. For each group you get:
 - **live counters** — groups left, files left, bytes in review, bytes in trash,
   bytes freed for good
 - **muted by default** — you are comparing footage, not listening to it
+- **covers** — a frame from each group is shown until you press play, generated
+  in the browser and cached, so no ffmpeg is needed and nothing is decoded twice
 
 When a group drops to a single copy, that copy returns to your media folder
 automatically and the group leaves the list. You never leave a file stranded in
@@ -145,7 +147,7 @@ keep it while you are deciding.
 npm test
 ```
 
-94 tests cover the container parser, the grouping rules, the path guard and the
+108 tests cover the container parser, the grouping rules, the path guard and the
 HTTP layer, including byte-range responses, permanent delete, and the refusal of
 unauthenticated mutations. Tests build their own synthetic media fixtures, so nothing depends on
 real footage.
