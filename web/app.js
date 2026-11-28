@@ -834,6 +834,7 @@ async function openPicker(path) {
   el.picker.classList.remove("hidden");
   picker.busy = true;
   renderPicker();
+  if (typeof path === "string" && path.trim() !== "") el.pickerNote.textContent = "Opening…";
   try {
     const result = await api(`/api/browse?path=${encodeURIComponent(path ?? "")}`);
     picker.path = result.path;
@@ -1052,6 +1053,9 @@ $("picker-native").addEventListener("click", async () => {
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Waiting for the system dialog…";
+  const late = setTimeout(() => {
+    showToast("The dialog may be behind this window — check the taskbar.", false);
+  }, 2500);
   try {
     const result = await api("/api/pick-folder", { method: "POST", body: "{}" });
     if (result.cancelled) return;
@@ -1068,6 +1072,7 @@ $("picker-native").addEventListener("click", async () => {
       false,
     );
   } finally {
+    clearTimeout(late);
     button.disabled = false;
     button.textContent = label;
   }

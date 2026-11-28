@@ -228,7 +228,7 @@ video {
 
 .toast span { min-width: 0; }
 
-.toast.hidden, .hidden { display: none; }
+.toast.hidden { display: none; }
 
 .empty { text-align: center; color: var(--dim); padding: 3rem 1rem; }
 
@@ -530,3 +530,7 @@ button.primary:hover { background: #16222e; border-color: #3f6b8f; }
 .content-chip { font-size: var(--text-xs); color: #cfe6ff; white-space: nowrap; }
 
 .native-button { width: 100%; }
+
+/* Visibility must beat any component that sets its own display (for example
+   .modal { display: flex }), so it is declared last and marked important. */
+.hidden { display: none !important; }

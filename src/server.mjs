@@ -175,6 +175,9 @@ export async function startServer({
   // Injectable so a test can prove the route is wired without opening a real
   // dialog; production always uses the platform implementation.
   pickerDialog = pickFolder,
+  // Request logging is off by default so tests stay quiet; the CLI turns it on
+  // because "the button does nothing" is impossible to diagnose without it.
+  logRequests = false,
 } = {}) {
   const token = randomBytes(24).toString("hex");
   const session = { root: root === null ? null : resolve(root) };
@@ -291,6 +294,12 @@ export async function startServer({
   }
 
   const server = createServer(async (request, response) => {
+    const startedAt = Date.now();
+    if (logRequests) {
+      response.on("finish", () => {
+        process.stderr.write(`  ${request.method} ${request.url} -> ${response.statusCode} (${Date.now() - startedAt}ms)\n`);
+      });
+    }
     // A request line such as "//api/state" is parsed as a protocol-relative
     // URL (host "api"), which would silently drop the real route. Collapsing
     // the leading slashes keeps routing predictable.

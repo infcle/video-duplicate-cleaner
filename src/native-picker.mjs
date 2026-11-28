@@ -15,10 +15,24 @@ const DIALOG_TIMEOUT_MS = 5 * 60_000;
 
 const WINDOWS_SCRIPT = `
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
+
+# A FolderBrowserDialog owned by nothing opens behind the browser, which looks
+# exactly like a hang. A tiny topmost owner form forces it to the foreground.
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.ShowInTaskbar = $false
+$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+$owner.SetBounds(0, 0, 1, 1)
+$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+$owner.Show()
+
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 $dialog.Description = 'Choose the folder that holds your videos'
 $dialog.ShowNewFolderButton = $false
-if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+
+$result = $dialog.ShowDialog($owner)
+$owner.Close()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
   Write-Output $dialog.SelectedPath
 }
 `;

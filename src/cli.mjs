@@ -94,7 +94,7 @@ async function commandOrganize(root, flags) {
 async function commandServe(rootOrNull, flags) {
   const port = Number(flags.get("port") ?? 0);
   const host = String(flags.get("host") ?? "127.0.0.1");
-  const instance = await startServer({ root: rootOrNull, port, host });
+  const instance = await startServer({ root: rootOrNull, port, host, logRequests: flags.get("quiet") !== true });
 
   if (rootOrNull === null) {
     console.log("No folder chosen yet — pick one in the interface.");
