@@ -20,7 +20,7 @@ async function freshRoot() {
   return dir;
 }
 afterEach(async () => {
-  while (dirs.length > 0) await rm(dirs.pop(), { recursive: true, force: true });
+  while (dirs.length > 0) await rm(dirs.pop(), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test("names are normalised: accent-free, lowercase, punctuation collapsed", () => {

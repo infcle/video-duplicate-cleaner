@@ -30,7 +30,7 @@ before(async () => {
 
 after(async () => {
   if (instance) await instance.close();
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const post = (path, body, headers = {}) =>
@@ -173,7 +173,7 @@ test("permanent delete frees the space at once and is not undoable", async () =>
     assert.equal(body.stats.freedBytes, victim.size);
   } finally {
     await local.close();
-    await rm(fresh, { recursive: true, force: true });
+    await rm(fresh, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -206,6 +206,6 @@ test("undo after a permanent delete is impossible", async () => {
     assert.equal(undo.status, 404, "there is nothing in the trash to restore");
   } finally {
     await local.close();
-    await rm(fresh, { recursive: true, force: true });
+    await rm(fresh, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

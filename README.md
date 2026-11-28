@@ -145,7 +145,7 @@ keep it while you are deciding.
 npm test
 ```
 
-73 tests cover the container parser, the grouping rules, the path guard and the
+94 tests cover the container parser, the grouping rules, the path guard and the
 HTTP layer, including byte-range responses, permanent delete, and the refusal of
 unauthenticated mutations. Tests build their own synthetic media fixtures, so nothing depends on
 real footage.

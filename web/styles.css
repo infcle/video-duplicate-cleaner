@@ -595,3 +595,23 @@ button.ghost:hover { color: var(--txt); }
 }
 .diagnosis code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; color: #f0b0b0; }
 .diagnosis ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+
+/* ---------------------------------------------------- confirmation dialog */
+
+.confirm-card { width: min(32rem, 100%); gap: 0.75rem; }
+.confirm-title { font-size: 1.05rem; margin: 0; }
+.confirm-message { margin: 0; color: var(--txt); font-size: var(--text-sm); word-break: break-word; }
+.confirm-details {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--dim);
+  font-size: var(--text-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.confirm-details[hidden] { display: none !important; }
+.confirm-foot { display: flex; gap: 0.6rem; justify-content: flex-end; flex-wrap: wrap; margin-top: 0.25rem; }
+.confirm-foot button { min-width: 7rem; }
+.confirm-accept.danger { border-color: #5c2626; background: #2a1616; color: #ffb4b4; }
+.confirm-accept.danger:hover { background: #3a1d1d; border-color: #7a3232; }

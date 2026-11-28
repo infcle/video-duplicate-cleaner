@@ -500,9 +500,17 @@ function renderDuplicates() {
 
 async function deleteMember(group, member, button, permanent) {
   if (permanent) {
-    const confirmed = window.confirm(
-      `Delete permanently:\n\n${member.name}\n${mb(member.size)}\n\nThis cannot be undone and the space is freed at once.`,
-    );
+    const confirmed = await vdcConfirm({
+      title: "Delete this file permanently?",
+      message: member.name,
+      details: [
+        `${mb(member.size)} will be freed at once.`,
+        "This cannot be undone: the file does not go to the trash.",
+        `Path: ${member.path ?? "unknown"}`,
+      ],
+      confirmLabel: "Delete permanently",
+      danger: true,
+    });
     if (!confirmed) return;
   }
   button.disabled = true;
@@ -548,9 +556,13 @@ async function undo() {
 async function emptyTrash() {
   const stats = state.stats ?? { trashed: 0, trashedBytes: 0 };
   if (stats.trashed === 0) return;
-  const confirmed = window.confirm(
-    `Permanently delete ${stats.trashed} file(s) (${gb(stats.trashedBytes)})?\n\nThis cannot be undone.`,
-  );
+  const confirmed = await vdcConfirm({
+    title: "Empty the trash?",
+    message: `${stats.trashed} file(s) will be removed for good, freeing ${gb(stats.trashedBytes)}.`,
+    details: ["Files in the trash cannot be restored after this.", "The media folder itself is not touched."],
+    confirmLabel: `Delete ${stats.trashed} file(s)`,
+    danger: true,
+  });
   if (!confirmed) return;
   try {
     const result = await api("/api/empty-trash", { method: "POST", body: "{}" });
@@ -1188,13 +1200,26 @@ async function bulkDelete(permanent) {
   });
 
   const verb = permanent ? "Delete permanently" : "Move to the trash";
-  let message = `${verb}: ${items.length} file(s)?`;
-  if (!permanent) message += "\n\nYou can undo this while it stays in the trash.";
-  if (permanent) message += "\n\nThis cannot be undone.";
+  const details = [];
+  if (permanent) details.push(`Frees ${mb(discardableBytes(items))} at once.`);
+  else details.push("You can undo this while the files stay in the trash.");
+  if (permanent) details.push("This cannot be undone.");
   if (emptyGroups.length > 0) {
-    message += `\n\nWarning: ${emptyGroups.length} group(s) would lose every copy, so those videos disappear completely.`;
+    details.push(
+      `Warning: ${emptyGroups.length} group(s) lose every copy, so those videos disappear completely: ${emptyGroups
+        .map(([groupId]) => groupId)
+        .join(", ")}`,
+    );
   }
-  if (!window.confirm(message)) return;
+
+  const confirmed = await vdcConfirm({
+    title: `${verb}?`,
+    message: `${items.length} selected file(s).`,
+    details,
+    confirmLabel: verb,
+    danger: permanent,
+  });
+  if (!confirmed) return;
 
   try {
     const result = await api("/api/delete-bulk", {
@@ -1283,4 +1308,15 @@ async function diagnose(group, member, container) {
   } catch (error) {
     box.textContent = `Could not read the diagnostics: ${error.message}`;
   }
+}
+
+/** Total bytes of the selected members, used in the bulk confirmation. */
+function discardableBytes(items) {
+  let total = 0;
+  for (const item of items) {
+    const group = state.groups.find((entry) => entry.id === item.groupId);
+    const member = group?.members.find((entry) => entry.name === item.name);
+    total += member?.size ?? 0;
+  }
+  return total;
 }

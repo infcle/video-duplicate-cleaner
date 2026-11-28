@@ -23,7 +23,7 @@ async function legacyFixture(groups) {
 }
 
 afterEach(async () => {
-  while (dirs.length > 0) await rm(dirs.pop(), { recursive: true, force: true });
+  while (dirs.length > 0) await rm(dirs.pop(), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test("a legacy layout is detected", async () => {

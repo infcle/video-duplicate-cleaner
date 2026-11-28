@@ -31,8 +31,9 @@ clone. That is a deliberate constraint, not an accident.
   (§ Modules, `mp4.mjs`). Requiring a 100 MB native binary to read a duration
   would be a poor trade.
 
-The browser side is plain HTML, CSS and DOM APIs. No framework; the interface is
-one file of rendering and event wiring.
+The browser side is plain HTML, CSS and DOM APIs. No framework, and no UI library
+either: the confirmation dialog is about eighty lines in `web/confirm.js`. A
+third-party modal would be a dependency in the one place that deletes files.
 
 ## Layers and data flow
 
@@ -101,6 +102,7 @@ and reviewable.
 | `src/server.mjs` | HTTP, range streaming, delete / undo / empty trash | renames, unlinks |
 | `web/index.html` | Page shell, injects the action token | no |
 | `web/app.js` | Rendering, player, stop, delete, undo, counters | no |
+| `web/confirm.js` | Promise-based confirmation modal replacing window.confirm | no |
 | `web/styles.css` | Styling | no |
 
 Only `organize.mjs`, `adopt.mjs` and `server.mjs` write anything, and all three
@@ -154,6 +156,8 @@ Served on loopback only. JSON in, JSON out.
 | `GET` | `/api/state` | Groups, trash and counters |
 | `GET` | `/api/scan` | Progress of the running or last scan |
 | `POST` | `/api/pick-folder` | Opens the operating system folder dialog, returns the chosen path |
+| `POST` | `/api/delete-bulk` | `{items:[{groupId,name}], permanent}` — removes several copies at once |
+| `POST` | `/api/diagnose` | `{groupId,name}` — why a file will not play, as facts |
 | `POST` | `/api/open` | `{path}` — make a folder the active one |
 | `POST` | `/api/scan` | Start an analysis of the active folder, in the background |
 | `GET` | `/media/<groupId>/<name>` | The video, with byte-range support |

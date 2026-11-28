@@ -41,8 +41,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   if (instance) await instance.close();
-  await rm(root, { recursive: true, force: true });
-  await rm(configDir, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await rm(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test("every member reports its real path on disk", async () => {

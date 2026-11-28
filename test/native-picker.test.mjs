@@ -21,7 +21,7 @@ before(async () => {
 
 after(async () => {
   if (instance) await instance.close();
-  await rm(configDir, { recursive: true, force: true });
+  await rm(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test("each platform maps to a known dialog strategy", () => {

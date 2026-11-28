@@ -412,7 +412,9 @@ export async function startServer({
         response.end(html);
         return;
       }
-      if (request.method === "GET" && (route === "/app.js" || route === "/styles.css")) {
+      // An explicit allowlist: the browser may only fetch files this page ships.
+      const staticAssets = new Set(["/app.js", "/confirm.js", "/styles.css"]);
+      if (request.method === "GET" && staticAssets.has(route)) {
         const file = join(WEB_DIR, route.slice(1));
         const body = await readFile(file);
         response.writeHead(200, { "content-type": MIME.get(extname(file)), "cache-control": "no-store" });

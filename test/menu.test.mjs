@@ -37,8 +37,8 @@ before(async () => {
 
 after(async () => {
   if (instance) await instance.close();
-  await rm(configDir, { recursive: true, force: true });
-  await rm(mediaDir, { recursive: true, force: true });
+  await rm(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await rm(mediaDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test("the server starts with no folder and says so", async () => {

@@ -15,7 +15,7 @@ async function freshDir() {
 }
 
 afterEach(async () => {
-  while (dirs.length > 0) await rm(dirs.pop(), { recursive: true, force: true });
+  while (dirs.length > 0) await rm(dirs.pop(), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 // A tiny head/tail window is enough for these synthetic files and keeps the
