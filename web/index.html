@@ -68,6 +68,13 @@
 
     <!-- ----------------------------------------------------------- duplicates -->
     <section class="view hidden" id="view-duplicates">
+      <div class="bulk-bar" id="bulk-bar">
+        <label class="bulk-all"><input type="checkbox" id="select-all" /> <span>Select all shown</span></label>
+        <span class="bulk-count" id="bulk-count">none selected</span>
+        <button id="bulk-trash" type="button" disabled>Trash selected</button>
+        <button id="bulk-delete" type="button" class="danger" disabled>Delete selected</button>
+        <button id="path-toggle" type="button" class="ghost">Show paths</button>
+      </div>
       <div class="toolbar">
         <input type="search" id="q" placeholder="Filter by file name or group…" autocomplete="off" />
         <select id="kind">
@@ -75,7 +82,12 @@
           <option value="identical">Identical only</option>
           <option value="near">Near duplicates only</option>
         </select>
+        <button id="rescan" type="button" class="primary">Scan again</button>
         <button id="empty-trash" class="danger" type="button">Empty trash</button>
+      </div>
+      <div class="scan-status" id="rescan-status" hidden>
+        <div class="scan-bar"><div class="scan-fill" id="rescan-fill"></div></div>
+        <span id="rescan-text"></span>
       </div>
       <main id="groups" class="groups"></main>
       <p id="empty" class="empty">Choose a folder to begin.</p>

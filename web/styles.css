@@ -534,3 +534,64 @@ button.primary:hover { background: #16222e; border-color: #3f6b8f; }
 /* Visibility must beat any component that sets its own display (for example
    .modal { display: flex }), so it is declared last and marked important. */
 .hidden { display: none !important; }
+
+/* ------------------------------------------------------------- bulk actions */
+
+.bulk-bar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0.55rem 0.7rem;
+  margin-bottom: 0.8rem;
+  font-size: var(--text-sm);
+}
+
+.bulk-all { display: flex; gap: 0.4rem; align-items: center; color: var(--dim); cursor: pointer; }
+.bulk-all input, .file-check { accent-color: var(--acc); cursor: pointer; }
+.bulk-count { color: var(--dim); font-size: var(--text-xs); margin-right: auto; }
+button.ghost { background: transparent; border-color: var(--line); color: var(--dim); }
+button.ghost:hover { color: var(--txt); }
+
+/* The file row gains a checkbox column and a path line. */
+.file { grid-template-columns: auto minmax(0, 1fr) auto; }
+.file-check { width: 1rem; height: 1rem; }
+
+.file-path {
+  flex: 1 1 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-xs);
+  color: #7d8b99;
+  word-break: break-all;
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.file-path[hidden] { display: none !important; }
+.path-copy {
+  all: unset;
+  cursor: pointer;
+  color: var(--acc);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  font-family: inherit;
+}
+.path-copy:hover { text-decoration: underline; }
+
+/* Diagnostics shown under the player when a file refuses to play. */
+.diagnosis {
+  border-left: 3px solid var(--bad);
+  background: #1d1414;
+  border-radius: 0 7px 7px 0;
+  padding: 0.6rem 0.8rem;
+  font-size: var(--text-xs);
+  color: #e8c4c4;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.diagnosis code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; color: #f0b0b0; }
+.diagnosis ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }

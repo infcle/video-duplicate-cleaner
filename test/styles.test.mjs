@@ -16,7 +16,8 @@ function blocks(source) {
   }));
 }
 
-const own = blocks(css).filter((block) => block.selectors.includes(".hidden"));
+const all = blocks(css);
+const own = all.filter((block) => block.selectors.includes(".hidden"));
 
 test("the hidden utility exists and uses !important", () => {
   // A component such as .modal { display: flex } has the same specificity as
@@ -26,27 +27,19 @@ test("the hidden utility exists and uses !important", () => {
   assert.match(own.at(-1).body, /display:\s*none\s*!important/);
 });
 
-test("the hidden utility is declared after the components that set a display", () => {
+test("no rule after the utility can tie with it", () => {
+  // Once .hidden carries !important, its position stops mattering. What would
+  // still break it is another !important display rule declared later, because a
+  // tie is resolved by order.
   const last = own.at(-1);
-  const setters = blocks(css).filter(
-    (block) =>
-      block.index < last.index &&
-      /display:\s*(flex|grid|block|inline)/.test(block.body) &&
-      block.selectors.every((selector) => !selector.includes(".hidden")),
+  const rivals = all.filter(
+    (block) => block.index > last.index && /display:\s*(flex|grid|block|inline)\s*!important/.test(block.body),
   );
-  assert.ok(setters.length > 0, "expected components with their own display rule");
-  for (const block of setters) {
-    assert.ok(block.index < last.index, `expected ${block.selectors[0]} before the utility`);
-  }
-  // The utility only wins reliably if nothing after it sets a display.
-  const after = blocks(css).filter(
-    (block) => block.index > last.index && /display:\s*(flex|grid|block|inline)/.test(block.body),
-  );
-  assert.deepEqual(after.map((block) => block.selectors[0]), []);
+  assert.deepEqual(rivals.map((block) => block.selectors[0]), []);
 });
 
 test("the elements that toggle visibility all define their own display", () => {
-  const selectors = blocks(css).flatMap((block) => block.selectors);
+  const selectors = all.flatMap((block) => block.selectors);
   for (const selector of [".modal", ".view", ".rules-panel", ".toast"]) {
     assert.ok(selectors.includes(selector), `expected ${selector} in the stylesheet`);
   }

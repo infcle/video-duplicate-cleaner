@@ -21,6 +21,7 @@ import { DEFAULT_RULES, hasCustomRules, loadRules, saveRules } from "./content-r
 import { classifyRoot, normaliseTag, tagUniverse } from "./classify-job.mjs";
 import { analyze } from "./dedup.mjs";
 import { statePaths, VIDEO_EXTENSIONS } from "./inventory.mjs";
+import { probeVideo } from "./mp4.mjs";
 import { memberPath, organize, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
 import { canPickNatively, pickFolder } from "./native-picker.mjs";
 import { resolveInside, UnsafePathError } from "./paths.mjs";
@@ -63,8 +64,13 @@ function statsOf(state) {
   return { groups, files, trashed, trashedBytes, reviewBytes, freedBytes: state.freedBytes ?? 0 };
 }
 
-/** Serves a file with byte-range support so seeking works on huge videos. */
-async function streamFile(request, response, path) {
+/** Serves a file with byte-range support so seeking works on huge videos.
+ *
+ * The stream is tracked and its errors handled: a client that deletes the file
+ * while it is still playing makes the reading side fail with EPERM, and an
+ * unhandled 'error' event on a stream takes the whole process down.
+ */
+async function streamFile(request, response, path, activeStreams) {
   let info;
   try {
     info = await stat(path);
@@ -74,6 +80,27 @@ async function streamFile(request, response, path) {
   const type = MIME.get(extname(path).toLowerCase()) ?? "application/octet-stream";
   const range = request.headers.range;
 
+  const open = (options) => {
+    const stream = createReadStream(path, options);
+    if (!activeStreams.has(path)) activeStreams.set(path, new Set());
+    activeStreams.get(path).add(stream);
+    const forget = () => {
+      const set = activeStreams.get(path);
+      if (set === undefined) return;
+      set.delete(stream);
+      if (set.size === 0) activeStreams.delete(path);
+    };
+    stream.on("close", forget);
+    stream.on("error", (error) => {
+      forget();
+      // The file moved or vanished mid-stream (a delete from the interface).
+      // Answering a clean error beats crashing the whole server.
+      if (!response.headersSent) fail(response, 500, "stream_error", error.message);
+      else response.destroy();
+    });
+    stream.pipe(response);
+  };
+
   if (!range) {
     response.writeHead(200, {
       "content-type": type,
@@ -81,7 +108,7 @@ async function streamFile(request, response, path) {
       "accept-ranges": "bytes",
       "cache-control": "no-store",
     });
-    createReadStream(path).pipe(response);
+    open();
     return;
   }
 
@@ -116,7 +143,7 @@ async function streamFile(request, response, path) {
     "accept-ranges": "bytes",
     "cache-control": "no-store",
   });
-  createReadStream(path, { start: first, end: last }).pipe(response);
+  open({ start: first, end: last });
 }
 
 async function readJsonBody(request, limit = 64 * 1024) {
@@ -211,6 +238,10 @@ export async function startServer({
     probed: 0,
   };
 
+  // path -> set of open read streams, so a delete can stop the players that
+  // are still reading the file it is about to move or unlink.
+  const activeStreams = new Map();
+
   const paths = () => statePaths(session.root);
   const requireRoot = () => {
     if (session.root === null) {
@@ -293,6 +324,71 @@ export async function startServer({
     }
   }
 
+  /** Stops any player still reading this file, so a delete cannot fail on it. */
+  function stopStreamsFor(path) {
+    const streams = activeStreams.get(path);
+    if (streams === undefined) return;
+    for (const stream of streams) stream.destroy();
+    activeStreams.delete(path);
+  }
+
+  /**
+   * Removes one member of a group. It deliberately does NOT settle the group:
+   * settling is decided once the whole operation finishes, otherwise deleting
+   * every copy of a group would return the last survivor to the media folder
+   * mid-way and the remaining deletions would find nothing to remove.
+   */
+  async function removeMember(state, root, group, member, permanent) {
+    const from = memberPath(root, group, member);
+    if (!existsSync(from)) {
+      const error = new Error("the file is no longer there");
+      error.code = "GONE";
+      throw error;
+    }
+
+    // A player holding the file open would make the rename fail with EPERM.
+    stopStreamsFor(from);
+
+    if (permanent) {
+      await rm(from, { force: true });
+      state.freedBytes = (state.freedBytes ?? 0) + (member.size ?? 0);
+    } else {
+      await mkdir(join(statePaths(root).trash, group.id), { recursive: true });
+      await rename(from, trashPath(root, group.id, member.name));
+      state.trash.push({
+        groupId: group.id,
+        name: member.name,
+        size: member.size,
+        mtimeMs: member.mtimeMs,
+        duration: member.duration,
+        width: member.width,
+        height: member.height,
+        deletedAt: new Date().toISOString(),
+      });
+    }
+
+    group.members = group.members.filter((candidate) => candidate.name !== member.name);
+  }
+
+  /**
+   * Closes a group after deletions: a group reduced to one copy returns that
+   * copy to the media folder, and a group emptied completely disappears.
+   */
+  async function settleAfter(state, root, groupIds) {
+    const settled = [];
+    for (const groupId of groupIds) {
+      const group = state.groups.find((entry) => entry.id === groupId);
+      if (group === undefined) continue;
+      if (group.members.length === 1) {
+        const result = await settleGroup(root, state, group);
+        if (result !== null) settled.push(result);
+      } else if (group.members.length === 0) {
+        state.groups = state.groups.filter((entry) => entry.id !== groupId);
+      }
+    }
+    return settled;
+  }
+
   const server = createServer(async (request, response) => {
     const startedAt = Date.now();
     if (logRequests) {
@@ -354,7 +450,13 @@ export async function startServer({
           return json(response, 200, { root: null, stats: statsOf({ groups: [], trash: [] }), groups: [], trash: [], scan });
         }
         const state = await readState(session.root);
-        return json(response, 200, { root: session.root, stats: statsOf(state), groups: state.groups, trash: state.trash, scan });
+        // Every member carries its real location so the interface can show and
+        // copy the path instead of only the name.
+        const groups = state.groups.map((group) => ({
+          ...group,
+          members: group.members.map((member) => ({ ...member, path: memberPath(session.root, group, member) })),
+        }));
+        return json(response, 200, { root: session.root, stats: statsOf(state), groups, trash: state.trash, scan });
       }
 
       if (route === "/api/scan" && request.method === "GET") {
@@ -386,7 +488,7 @@ export async function startServer({
         if (session.root === null) return fail(response, 409, "no_root", "choose a folder first");
         const relative = decodeURIComponent(route.slice("/media/".length));
         const target = resolveInside(paths().review, relative);
-        return streamFile(request, response, target);
+        return streamFile(request, response, target, activeStreams);
       }
 
       if (route.startsWith("/api/") && request.method === "POST") {
@@ -523,35 +625,13 @@ export async function startServer({
           const member = group.members.find((entry) => entry.name === body.name);
           if (!member) return fail(response, 404, "no_member", `unknown member ${body.name}`);
 
-          const from = memberPath(activeRoot, group, member);
-          if (!existsSync(from)) return fail(response, 409, "gone", "the file is no longer there");
-
-          if (permanent) {
-            await rm(from, { force: true });
-            state.freedBytes = (state.freedBytes ?? 0) + (member.size ?? 0);
-          } else {
-            await mkdir(join(paths().trash, group.id), { recursive: true });
-            await rename(from, trashPath(activeRoot, group.id, member.name));
-            state.trash.push({
-              groupId: group.id,
-              name: member.name,
-              size: member.size,
-              mtimeMs: member.mtimeMs,
-              duration: member.duration,
-              width: member.width,
-              height: member.height,
-              deletedAt: new Date().toISOString(),
-            });
+          try {
+            await removeMember(state, activeRoot, group, member, permanent);
+          } catch (error) {
+            if (error.code === "GONE") return fail(response, 409, "gone", "the file is no longer there");
+            throw error;
           }
-
-          group.members = group.members.filter((candidate) => candidate.name !== member.name);
-
-          let settled = null;
-          if (group.members.length === 1) {
-            settled = await settleGroup(activeRoot, state, group);
-          } else if (group.members.length === 0) {
-            state.groups = state.groups.filter((candidate) => candidate.id !== group.id);
-          }
+          const settled = (await settleAfter(state, activeRoot, [group.id]))[0] ?? null;
 
           state.updatedAt = new Date().toISOString();
           await writeState(activeRoot, state);
@@ -563,6 +643,119 @@ export async function startServer({
             stats: statsOf(state),
             groups: state.groups,
           });
+        }
+
+        // ------------------------------------------------------- bulk delete
+        // Removing several copies in one action, including every copy of a
+        // group. Each item is reported so a partial failure is visible instead
+        // of silently swallowed.
+        if (route === "/api/delete-bulk") {
+          const body = await readJsonBody(request);
+          if (!Array.isArray(body.items) || body.items.length === 0) {
+            return fail(response, 400, "no_items", "items must be a non-empty array");
+          }
+          const permanent = body.permanent === true;
+          const state = await readState(activeRoot);
+          const results = [];
+          const touched = new Set();
+
+          for (const item of body.items) {
+            const group = state.groups.find((entry) => entry.id === item?.groupId);
+            if (group === undefined) {
+              results.push({ groupId: item?.groupId, name: item?.name, ok: false, reason: "no_group" });
+              continue;
+            }
+            const member = group.members.find((entry) => entry.name === item?.name);
+            if (member === undefined) {
+              results.push({ groupId: item.groupId, name: item.name, ok: false, reason: "no_member" });
+              continue;
+            }
+            try {
+              await removeMember(state, activeRoot, group, member, permanent);
+              touched.add(item.groupId);
+              results.push({ groupId: item.groupId, name: item.name, ok: true, size: member.size ?? 0 });
+            } catch (error) {
+              results.push({ groupId: item.groupId, name: item.name, ok: false, reason: error.code ?? error.message });
+            }
+          }
+
+          // Settle once, after every item: deleting all copies of a group must
+          // remove the group instead of rescuing one copy back to the media
+          // folder halfway through.
+          const settledGroups = await settleAfter(state, activeRoot, [...touched]);
+
+          state.updatedAt = new Date().toISOString();
+          await writeState(activeRoot, state);
+          const removed = results.filter((entry) => entry.ok);
+          const freed = permanent ? removed.reduce((sum, entry) => sum + entry.size, 0) : 0;
+          return json(response, 200, {
+            permanent,
+            removed: removed.length,
+            failed: results.length - removed.length,
+            freed,
+            results,
+            settled: settledGroups,
+            stats: statsOf(state),
+            groups: state.groups,
+          });
+        }
+
+        // ---------------------------------------------------------- diagnose
+        // Why a file does not play: the facts, not a guess. The interface shows
+        // this when the browser refuses to decode a video.
+        if (route === "/api/diagnose") {
+          const body = await readJsonBody(request);
+          const state = await readState(activeRoot);
+          const group = state.groups.find((entry) => entry.id === body.groupId);
+          if (!group) return fail(response, 404, "no_group", `unknown group ${body.groupId}`);
+          const member = group.members.find((entry) => entry.name === body.name);
+          if (!member) return fail(response, 404, "no_member", `unknown member ${body.name}`);
+
+          const path = memberPath(activeRoot, group, member);
+          const diagnosis = {
+            name: member.name,
+            path,
+            extension: extname(member.name).toLowerCase(),
+            exists: existsSync(path),
+            readable: false,
+            size: null,
+            mtimeMs: null,
+            duration: null,
+            width: null,
+            height: null,
+            parseable: false,
+            problems: [],
+          };
+
+          try {
+            const info = await stat(path);
+            diagnosis.size = info.size;
+            diagnosis.mtimeMs = Math.round(info.mtimeMs);
+            diagnosis.readable = true;
+            if (info.size === 0) diagnosis.problems.push("the file is empty (0 bytes)");
+          } catch (error) {
+            diagnosis.problems.push(`cannot read the file: ${error.code ?? error.message}`);
+          }
+
+          if (diagnosis.exists) {
+            try {
+              const probe = await probeVideo(path);
+              diagnosis.parseable = probe.parseable;
+              diagnosis.duration = typeof probe.duration === "number" ? Math.round(probe.duration * 10) / 10 : null;
+              diagnosis.width = probe.width;
+              diagnosis.height = probe.height;
+              if (!probe.parseable) diagnosis.problems.push("the container header could not be parsed (truncated or not a video)");
+            } catch (error) {
+              diagnosis.problems.push(`the header could not be read: ${error.code ?? error.message}`);
+            }
+          }
+
+          if (!diagnosis.exists) diagnosis.problems.push("the file is not where the state says it is");
+          if (![".mp4", ".m4v", ".mov", ".webm"].includes(diagnosis.extension)) {
+            diagnosis.problems.push(`the browser cannot play ${diagnosis.extension || "this"} files; open it with a desktop player`);
+          }
+
+          return json(response, 200, diagnosis);
         }
 
         // ------------------------------------------------------------- undo
@@ -659,6 +852,11 @@ export async function startServer({
       if (error.code === "BODY_TOO_LARGE") return fail(response, 413, "body_too_large", "request body is too large");
       return fail(response, 500, "internal", error.message);
     }
+  });
+
+  // A malformed request must never take the process down with it.
+  server.on("clientError", (_error, socket) => {
+    if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
   });
 
   await new Promise((resolve_, reject) => {

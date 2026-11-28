@@ -197,21 +197,41 @@ function renderDashboard() {
 
 function renderScanStatus() {
   const scan = state.scan;
-  if (!scan || (!scan.running && scan.phase !== "done" && scan.phase !== "error")) {
+  const panel = $("rescan-status");
+  const fill = $("rescan-fill");
+  const text = $("rescan-text");
+  const busy = Boolean(scan && (scan.running || scan.phase === "done" || scan.phase === "error"));
+
+  if (!scan || !busy) {
     el.scanStatus.hidden = true;
+    if (panel !== null) panel.hidden = true;
+    $("rescan").disabled = state.root === null;
+    $("rescan").textContent = "Scan again";
     return;
   }
+
+  const total = scan.total > 1 ? scan.total : 0;
+  const percent = scan.running ? (total > 0 ? Math.min(100, Math.round((scan.done / total) * 100)) : 3) : 100;
+  const color = scan.running ? "var(--acc)" : scan.phase === "error" ? "var(--bad)" : "var(--ok)";
+  const label = scan.running
+    ? `${scan.phase}${total > 0 ? ` ${scan.done}/${total}` : ""}`
+    : scan.phase === "error"
+      ? `failed: ${scan.error}`
+      : `done · ${scan.groups} groups`;
+
   el.scanStatus.hidden = false;
-  if (scan.running) {
-    const total = scan.total > 1 ? scan.total : 0;
-    el.scanFill.style.width = total > 0 ? `${Math.min(100, Math.round((scan.done / total) * 100))}%` : "3%";
-    el.scanFill.style.background = "var(--acc)";
-    el.scanText.textContent = `${scan.phase}${total > 0 ? ` ${scan.done}/${total}` : ""}`;
-    return;
+  el.scanFill.style.width = `${percent}%`;
+  el.scanFill.style.background = color;
+  el.scanText.textContent = label;
+
+  if (panel !== null) {
+    panel.hidden = false;
+    fill.style.width = `${percent}%`;
+    fill.style.background = color;
+    text.textContent = label;
   }
-  el.scanFill.style.width = "100%";
-  el.scanFill.style.background = scan.phase === "error" ? "var(--bad)" : "var(--ok)";
-  el.scanText.textContent = scan.phase === "error" ? `failed: ${scan.error}` : `done · ${scan.groups} groups`;
+  $("rescan").disabled = scan.running || state.root === null;
+  $("rescan").textContent = scan.running ? "Scanning…" : "Scan again";
 }
 
 function renderClassifyStatus() {
@@ -337,7 +357,9 @@ function buildGroup(group) {
   stop.disabled = true;
   stop.addEventListener("click", () => stopPlayback(video, now, stop, section));
   controls.append(stop);
-  stage.append(video, now, controls);
+  const diagSlot = document.createElement("div");
+  diagSlot.className = "diag-slot";
+  stage.append(video, now, controls, diagSlot);
 
   const files = document.createElement("div");
   files.className = "files";
@@ -345,6 +367,19 @@ function buildGroup(group) {
   for (const member of group.members) {
     const row = document.createElement("div");
     row.className = "file";
+    const key = selectionKey(group.id, member.name);
+
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "file-check";
+    check.checked = selection.has(key);
+    check.title = "Select this file for a bulk action";
+    check.addEventListener("click", (event) => event.stopPropagation());
+    check.addEventListener("change", () => {
+      if (check.checked) selection.add(key);
+      else selection.delete(key);
+      renderBulkBar();
+    });
 
     const main = document.createElement("div");
     main.className = "file-main";
@@ -358,7 +393,30 @@ function buildGroup(group) {
     const meta = document.createElement("span");
     meta.className = "file-meta";
     meta.textContent = metaOf(member);
-    main.append(role, name, meta);
+
+    // The real location on disk, so you can open it with a desktop player when
+    // the browser refuses the codec.
+    const path = document.createElement("span");
+    path.className = "file-path";
+    path.hidden = !showPaths;
+    const pathText = document.createElement("span");
+    pathText.textContent = member.path ?? "(path unknown)";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "path-copy";
+    copy.textContent = "Copy path";
+    copy.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(member.path ?? "");
+        showToast("Path copied to the clipboard.", false);
+      } catch {
+        showToast(`Path: ${member.path ?? "unknown"}`, false);
+      }
+    });
+    path.append(pathText, copy);
+
+    main.append(role, name, meta, path);
     main.addEventListener("click", () => play(group, member, section));
 
     const actions = document.createElement("div");
@@ -376,7 +434,7 @@ function buildGroup(group) {
     purge.addEventListener("click", () => deleteMember(group, member, purge, true));
     actions.append(trash, purge);
 
-    row.append(main, actions);
+    row.append(check, main, actions);
     files.append(row);
   }
 
@@ -391,6 +449,8 @@ function play(group, member, section) {
   const stop = section.querySelector(".controls button");
   now.classList.remove("err");
   now.textContent = `Loading ${member.name}…`;
+  const diagSlot = section.querySelector(".diag-slot");
+  if (diagSlot !== null) diagSlot.innerHTML = "";
   video.dataset.name = member.name;
   video.src = `/media/${encodeURIComponent(group.id)}/${encodeURIComponent(member.name)}`;
   stop.disabled = false;
@@ -402,7 +462,8 @@ function play(group, member, section) {
   };
   video.onerror = () => {
     now.classList.add("err");
-    now.textContent = `This browser cannot play ${member.name}. Open it with a desktop player.`;
+    now.textContent = `This browser cannot play ${member.name}.`;
+    if (diagSlot !== null) void diagnose(group, member, diagSlot);
   };
 }
 
@@ -417,6 +478,7 @@ function stopPlayback(video, now, stop) {
 
 function renderDuplicates() {
   el.groups.innerHTML = "";
+  renderBulkBar();
   const term = state.filter.trim().toLowerCase();
   const visible = state.groups.filter((group) => {
     if (state.kind && group.kind !== state.kind) return false;
@@ -1077,3 +1139,148 @@ $("picker-native").addEventListener("click", async () => {
     button.textContent = label;
   }
 });
+
+// --------------------------------------------------------- selection + bulk
+
+const selection = new Set();
+let showPaths = false;
+
+const selectionKey = (groupId, name) => `${groupId}\u0000${name}`;
+
+function visibleGroups() {
+  const term = state.filter.trim().toLowerCase();
+  return state.groups.filter((group) => {
+    if (state.kind && group.kind !== state.kind) return false;
+    if (!term) return true;
+    return `${group.id} ${group.members.map((member) => member.name).join(" ")}`.toLowerCase().includes(term);
+  });
+}
+
+function renderBulkBar() {
+  const count = selection.size;
+  $("bulk-count").textContent = count === 0 ? "none selected" : `${count} selected`;
+  $("bulk-trash").disabled = count === 0;
+  $("bulk-delete").disabled = count === 0;
+  const shown = visibleGroups().flatMap((group) => group.members.map((member) => selectionKey(group.id, member.name)));
+  const allShownSelected = shown.length > 0 && shown.every((key) => selection.has(key));
+  $("select-all").checked = allShownSelected;
+  $("select-all").indeterminate = !allShownSelected && shown.some((key) => selection.has(key));
+}
+
+function selectedItems() {
+  return [...selection].map((key) => {
+    const [groupId, name] = key.split("\u0000");
+    return { groupId, name };
+  });
+}
+
+async function bulkDelete(permanent) {
+  const items = selectedItems();
+  if (items.length === 0) return;
+
+  // Warn when the selection removes every copy of a group: that deletes the
+  // video outright, not just a duplicate.
+  const byGroup = new Map();
+  for (const item of items) byGroup.set(item.groupId, (byGroup.get(item.groupId) ?? 0) + 1);
+  const emptyGroups = [...byGroup.entries()].filter(([groupId, count]) => {
+    const group = state.groups.find((entry) => entry.id === groupId);
+    return group !== undefined && count >= group.members.length;
+  });
+
+  const verb = permanent ? "Delete permanently" : "Move to the trash";
+  let message = `${verb}: ${items.length} file(s)?`;
+  if (!permanent) message += "\n\nYou can undo this while it stays in the trash.";
+  if (permanent) message += "\n\nThis cannot be undone.";
+  if (emptyGroups.length > 0) {
+    message += `\n\nWarning: ${emptyGroups.length} group(s) would lose every copy, so those videos disappear completely.`;
+  }
+  if (!window.confirm(message)) return;
+
+  try {
+    const result = await api("/api/delete-bulk", {
+      method: "POST",
+      body: JSON.stringify({ items, permanent }),
+    });
+    state.groups = result.groups;
+    state.stats = result.stats;
+    selection.clear();
+    const freedNote = permanent ? ` ${mb(result.freed)} freed.` : "";
+    const failNote = result.failed > 0 ? ` ${result.failed} could not be removed.` : "";
+    showToast(`${result.removed} file(s) ${permanent ? "deleted" : "trashed"}.${freedNote}${failNote}`, false);
+    renderAll();
+    renderBulkBar();
+  } catch (error) {
+    showToast(`Bulk action failed: ${error.message}`, false);
+  }
+}
+
+$("select-all").addEventListener("change", (event) => {
+  const shown = visibleGroups().flatMap((group) => group.members.map((member) => selectionKey(group.id, member.name)));
+  if (event.target.checked) for (const key of shown) selection.add(key);
+  else for (const key of shown) selection.delete(key);
+  renderDuplicates();
+  renderBulkBar();
+});
+
+$("bulk-trash").addEventListener("click", () => bulkDelete(false));
+$("bulk-delete").addEventListener("click", () => bulkDelete(true));
+
+$("path-toggle").addEventListener("click", () => {
+  showPaths = !showPaths;
+  $("path-toggle").textContent = showPaths ? "Hide paths" : "Show paths";
+  renderDuplicates();
+});
+
+// ---------------------------------------------------------------- diagnosis
+
+async function diagnose(group, member, container) {
+  container.innerHTML = "";
+  const box = document.createElement("div");
+  box.className = "diagnosis";
+  box.textContent = "Checking why this file does not play…";
+  container.append(box);
+  try {
+    const facts = await api("/api/diagnose", {
+      method: "POST",
+      body: JSON.stringify({ groupId: group.id, name: member.name }),
+    });
+    box.innerHTML = "";
+
+    const title = document.createElement("strong");
+    title.textContent = facts.problems.length === 0 ? "The file itself looks fine" : "What is wrong with this file";
+    box.append(title);
+
+    const pathLine = document.createElement("code");
+    pathLine.textContent = facts.path;
+    box.append(pathLine);
+
+    if (facts.problems.length > 0) {
+      const list = document.createElement("ul");
+      for (const problem of facts.problems) {
+        const item = document.createElement("li");
+        item.textContent = problem;
+        list.append(item);
+      }
+      box.append(list);
+    }
+
+    const details = document.createElement("span");
+    details.textContent = [
+      `exists: ${facts.exists ? "yes" : "no"}`,
+      `readable: ${facts.readable ? "yes" : "no"}`,
+      `size: ${mb(facts.size)}`,
+      `duration: ${facts.duration ? secs(facts.duration) : "unreadable"}`,
+      `resolution: ${facts.width ? `${facts.width}x${facts.height}` : "unreadable"}`,
+      `header: ${facts.parseable ? "ok" : "not parseable"}`,
+    ].join(" · ");
+    box.append(details);
+
+    if (facts.problems.length === 0) {
+      const hint = document.createElement("span");
+      hint.textContent = "The browser cannot decode this codec. Open the file with a desktop player using the path above.";
+      box.append(hint);
+    }
+  } catch (error) {
+    box.textContent = `Could not read the diagnostics: ${error.message}`;
+  }
+}
