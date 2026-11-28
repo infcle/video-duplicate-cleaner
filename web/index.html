@@ -65,8 +65,7 @@
         </div>
       </div>
 
-      <div class="view-controls hidden" id="controls-classification">
-        <div class="toolbar">
+      <div class="view-controls hidden" id="controls-classification">        <div class="toolbar">
           <input type="search" id="c-q" placeholder="Filter by file name or tag…" autocomplete="off" />
           <select id="c-group">
             <option value="content">Group by content</option>
@@ -84,6 +83,10 @@
           </label>
           <button id="rules-toggle" type="button">Content rules</button>
         </div>
+      </div>
+      <div class="activity hidden" id="activity" role="status" aria-live="polite">
+        <div class="activity-bar"><div class="activity-fill" id="activity-fill"></div></div>
+        <span class="activity-text" id="activity-text"></span>
       </div>
     </div>
 

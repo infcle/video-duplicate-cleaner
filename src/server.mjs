@@ -220,6 +220,7 @@ export async function startServer({
     finishedAt: null,
     groups: 0,
     error: null,
+    elapsedMs: 0,
   };
 
   // Classification is its own job: it reads every header once, reports progress
@@ -277,6 +278,7 @@ export async function startServer({
           scan.phase = phase;
           scan.done = done;
           scan.total = total;
+          scan.elapsedMs = Date.now() - Date.parse(scan.startedAt);
         },
       );
       await organize(target, analysis, {
@@ -289,6 +291,7 @@ export async function startServer({
       });
       scan.groups = analysis.groups.length;
       scan.phase = "done";
+      scan.elapsedMs = Date.now() - Date.parse(scan.startedAt);
     } catch (error) {
       scan.error = error.message;
       scan.phase = "error";

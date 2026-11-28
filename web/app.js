@@ -237,6 +237,7 @@ function renderDashboard() {
 
 function renderScanStatus() {
   const scan = state.scan;
+  const phaseLabel = (phase) => PHASE_LABELS[phase] ?? phase ?? "working";
   const panel = $("rescan-status");
   const fill = $("rescan-fill");
   const text = $("rescan-text");
@@ -254,7 +255,7 @@ function renderScanStatus() {
   const percent = scan.running ? (total > 0 ? Math.min(100, Math.round((scan.done / total) * 100)) : 3) : 100;
   const color = scan.running ? "var(--acc)" : scan.phase === "error" ? "var(--bad)" : "var(--ok)";
   const label = scan.running
-    ? `${scan.phase}${total > 0 ? ` ${scan.done}/${total}` : ""}`
+    ? `${phaseLabel(scan.phase)}${total > 0 ? ` ${scan.done}/${total}` : "…"}${scan.elapsedMs ? ` · ${elapsed(scan.elapsedMs)}` : ""}`
     : scan.phase === "error"
       ? `failed: ${scan.error}`
       : `done · ${scan.groups} groups`;
@@ -872,6 +873,7 @@ function pollClassify() {
       classification.entries = data.entries ?? [];
       classification.tags = data.tags ?? [];
       renderClassifyStatus();
+      renderActivity();
       renderClassification();
       if (wasRunning && !data.running) {
         clearInterval(classifyPoll);
@@ -906,13 +908,30 @@ async function startClassify() {
 
 async function startScan() {
   if (state.root === null) return;
+
+  // Disable before the request: the first poll would only arrive 800ms later,
+  // and until then a second click looked like it did nothing.
+  for (const button of [$("rescan"), $("dash-scan")]) {
+    if (button !== null) button.disabled = true;
+  }
+  const rescan = $("rescan");
+  const restore = rescan === null ? "" : rescan.textContent;
+  if (rescan !== null) rescan.textContent = "Starting…";
+  showToast("Scan started. You can keep using the interface.", false);
+
   try {
     const result = await api("/api/scan", { method: "POST", body: "{}" });
     state.scan = result.scan;
+    renderActivity();
     renderScanStatus();
     pollScan();
   } catch (error) {
-    showToast(`Could not start the scan: ${error.message}`, false);
+    showToast(`Could not start the scan: ${error.message}`, false, "err");
+    if (rescan !== null) {
+      rescan.disabled = false;
+      rescan.textContent = restore;
+    }
+    $("dash-scan").disabled = false;
   }
 }
 
@@ -924,11 +943,19 @@ function pollScan() {
       const scan = await api("/api/scan");
       const wasRunning = state.scan?.running ?? false;
       state.scan = scan;
+      renderActivity();
       renderScanStatus();
       el.dashScan.disabled = scan.running;
       if (wasRunning && !scan.running) {
         clearInterval(scanPoll);
         scanPoll = null;
+        showToast(
+          scan.phase === "error"
+            ? `Scan failed: ${scan.error}`
+            : `Scan finished: ${scan.groups} groups in ${elapsed(scan.elapsedMs ?? 0)}.`,
+          false,
+          scan.phase === "error" ? "err" : "ok",
+        );
         await refresh();
       }
     } catch {
@@ -1041,6 +1068,7 @@ async function chooseFolder(path) {
 
 function renderAll() {
   renderMenu();
+  renderActivity();
   renderCounters();
   renderDashboard();
   renderDuplicates();
@@ -1592,3 +1620,72 @@ $("covers-toggle").addEventListener("change", (event) => {
 });
 
 syncCoversSwitch();
+
+// ------------------------------------------------------------ activity strip
+
+const PHASE_LABELS = {
+  scan: "Listing files",
+  probe: "Reading video headers",
+  prefilter: "Comparing sizes",
+  confirm: "Verifying identical files",
+  move: "Moving copies into review",
+  classify: "Classifying",
+  done: "Finished",
+  error: "Failed",
+};
+
+const elapsed = (ms) => {
+  if (!(ms >= 1000)) return "0s";
+  const total = Math.round(ms / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes > 0 ? `${minutes}m ${String(seconds).padStart(2, "0")}s` : `${seconds}s`;
+};
+
+/**
+ * Shows whatever long job is running, in every view. Without this the only
+ * feedback lived inside one view's toolbar, so a running scan was invisible as
+ * soon as the user switched tabs.
+ */
+function renderActivity() {
+  const strip = $("activity");
+  if (strip === null) return;
+
+  const scan = state.scan;
+  const job = scan?.running
+    ? { phase: scan.phase, done: scan.done, total: scan.total, elapsedMs: scan.elapsedMs ?? 0, root: scan.root }
+    : classification.running
+      ? { phase: "classify", done: classification.done, total: classification.total, elapsedMs: 0, root: state.root }
+      : null;
+
+  if (job === null) {
+    strip.classList.add("hidden");
+    return;
+  }
+
+  strip.classList.remove("hidden");
+  const fill = $("activity-fill");
+  const text = $("activity-text");
+  const label = PHASE_LABELS[job.phase] ?? job.phase ?? "Working";
+  const known = job.total > 1;
+
+  if (known) {
+    fill.classList.remove("indeterminate");
+    fill.style.width = `${Math.min(100, Math.round((job.done / job.total) * 100))}%`;
+  } else {
+    // A job with no countable total still has to look alive.
+    fill.classList.add("indeterminate");
+  }
+
+  const parts = [`<b>${label}</b>`];
+  if (known) parts.push(`${job.done} / ${job.total}`);
+  else parts.push("working…");
+  if (job.elapsedMs > 0) parts.push(elapsed(job.elapsedMs));
+
+  // A scan of a different folder is worth naming, or the numbers look wrong.
+  if (job.root !== null && state.root !== null && job.root !== state.root) {
+    parts.push(`in ${baseName(job.root)}`);
+  }
+
+  text.innerHTML = parts.join(" · ");
+}

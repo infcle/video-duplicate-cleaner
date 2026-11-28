@@ -734,3 +734,53 @@ video:not([poster]) { background: linear-gradient(135deg, #141416, #1c1c20); }
 
 /* Keep anchored scrolling from hiding a group under the sticky header. */
 .groups .group, .c-section { scroll-margin-top: 9rem; }
+
+/* --------------------------------------------------- global activity strip */
+
+/* One strip under the menu shows any long job, in every view, so switching tabs
+   never hides the fact that something is running. */
+.activity {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.35rem 0.1rem 0.4rem;
+  font-size: var(--text-xs);
+  color: var(--dim);
+}
+
+.activity-bar {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: #232326;
+  overflow: hidden;
+  min-width: 5rem;
+}
+
+.activity-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--acc);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+/* No total yet: an indeterminate sweep instead of a frozen 0% bar. */
+.activity-fill.indeterminate {
+  width: 35% !important;
+  animation: activity-sweep 1.1s ease-in-out infinite;
+}
+
+@keyframes activity-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
+.activity-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.activity-text b { color: var(--txt); font-weight: 600; }
+.activity.note-only { color: var(--warn); }
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-fill { transition: none; }
+  .activity-fill.indeterminate { animation: none; width: 100% !important; opacity: 0.5; }
+}

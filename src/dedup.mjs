@@ -106,7 +106,7 @@ export async function analyze(root, options = {}, onProgress = () => {}) {
     }
     files.push({ ...file, duration: round1(meta.duration), width: meta.width, height: meta.height });
     probed += 1;
-    if (probed % 200 === 0) onProgress({ phase: "probe", done: probed, total: listed.length });
+    if (probed % 25 === 0) onProgress({ phase: "probe", done: probed, total: listed.length });
   });
   files.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -119,7 +119,7 @@ export async function analyze(root, options = {}, onProgress = () => {}) {
   }
   const sizeCandidates = [...bySize.values()].filter((group) => group.length > 1).flat();
 
-  onProgress({ phase: "prefilter", done: 0, total: sizeCandidates.length });
+  if (sizeCandidates.length > 0) onProgress({ phase: "prefilter", done: 0, total: sizeCandidates.length });
   const byHeadTail = new Map();
   let prefiltered = 0;
   await mapLimit(sizeCandidates, config.hashConcurrency, async (file) => {
@@ -130,14 +130,14 @@ export async function analyze(root, options = {}, onProgress = () => {}) {
       key = null;
     }
     prefiltered += 1;
-    if (prefiltered % 50 === 0) onProgress({ phase: "prefilter", done: prefiltered, total: sizeCandidates.length });
+    if (prefiltered % 10 === 0) onProgress({ phase: "prefilter", done: prefiltered, total: sizeCandidates.length });
     if (key === null) return;
     if (!byHeadTail.has(key)) byHeadTail.set(key, []);
     byHeadTail.get(key).push(file);
   });
 
   const confirmSet = [...byHeadTail.values()].filter((group) => group.length > 1).flat();
-  onProgress({ phase: "confirm", done: 0, total: confirmSet.length });
+  if (confirmSet.length > 0) onProgress({ phase: "confirm", done: 0, total: confirmSet.length });
   const shaOf = new Map();
   let confirmed = 0;
   await mapLimit(confirmSet, config.hashConcurrency, async (file) => {
@@ -147,7 +147,7 @@ export async function analyze(root, options = {}, onProgress = () => {}) {
       // leaves the file unconfirmed rather than guessing
     }
     confirmed += 1;
-    if (confirmed % 20 === 0) onProgress({ phase: "confirm", done: confirmed, total: confirmSet.length });
+    if (confirmed % 2 === 0) onProgress({ phase: "confirm", done: confirmed, total: confirmSet.length });
   });
 
   const bySha = new Map();

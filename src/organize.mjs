@@ -99,15 +99,17 @@ export async function organize(root, analysis, { apply = false, onProgress = () 
 
   if (!apply) return { plan: moves, missing, state, applied: 0 };
 
+  onProgress({ phase: "move", done: 0, total: moves.length });
   let applied = 0;
   for (const move of moves) {
     await mkdir(join(paths.review, move.groupId), { recursive: true });
     await rename(move.from, move.to);
     move.member.location = "review";
     applied += 1;
-    if (applied % 50 === 0) onProgress({ phase: "move", done: applied, total: moves.length });
+    if (applied % 10 === 0) onProgress({ phase: "move", done: applied, total: moves.length });
   }
 
+  onProgress({ phase: "move", done: moves.length, total: moves.length });
   await writeReviewNotes(root, state);
   await writeState(root, state);
   return { plan: moves, missing, state, applied };
