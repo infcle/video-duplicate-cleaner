@@ -81,3 +81,41 @@ test("the endpoint requires the action token", async () => {
   });
   assert.equal(response.status, 403);
 });
+
+test("a chosen path travels through the endpoint without opening a real dialog", async () => {
+  // This is the case the first implementation got wrong: the route referenced a
+  // helper that was never imported, and the earlier tests never ran that branch.
+  const dialog = await startServer({ root: null, pickerDialog: async () => "C:\Chosen\Folder" });
+  try {
+    const page = await (await fetch(`${dialog.url}`)).text();
+    const dialogToken = /name="vdc-token" content="([^"]+)"/.exec(page)?.[1];
+    const response = await fetch(`${dialog.url}api/pick-folder`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vdc-token": dialogToken },
+      body: "{}",
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.cancelled, false);
+    assert.equal(body.path, "C:\Chosen\Folder");
+  } finally {
+    await dialog.close();
+  }
+});
+
+test("a cancelled dialog answers 200 with no path", async () => {
+  const dialog = await startServer({ root: null, pickerDialog: async () => null });
+  try {
+    const page = await (await fetch(`${dialog.url}`)).text();
+    const dialogToken = /name="vdc-token" content="([^"]+)"/.exec(page)?.[1];
+    const response = await fetch(`${dialog.url}api/pick-folder`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vdc-token": dialogToken },
+      body: "{}",
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { cancelled: true, path: null });
+  } finally {
+    await dialog.close();
+  }
+});

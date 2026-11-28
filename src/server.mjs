@@ -22,6 +22,7 @@ import { classifyRoot, normaliseTag, tagUniverse } from "./classify-job.mjs";
 import { analyze } from "./dedup.mjs";
 import { statePaths, VIDEO_EXTENSIONS } from "./inventory.mjs";
 import { memberPath, organize, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
+import { canPickNatively, pickFolder } from "./native-picker.mjs";
 import { resolveInside, UnsafePathError } from "./paths.mjs";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
@@ -166,7 +167,15 @@ async function browseDirectory(path) {
   };
 }
 
-export async function startServer({ root = null, port = 0, host = "127.0.0.1", nativePicker = true } = {}) {
+export async function startServer({
+  root = null,
+  port = 0,
+  host = "127.0.0.1",
+  nativePicker = true,
+  // Injectable so a test can prove the route is wired without opening a real
+  // dialog; production always uses the platform implementation.
+  pickerDialog = pickFolder,
+} = {}) {
   const token = randomBytes(24).toString("hex");
   const session = { root: root === null ? null : resolve(root) };
 
@@ -380,11 +389,12 @@ export async function startServer({ root = null, port = 0, host = "127.0.0.1", n
         // Opens the operating system's folder dialog on this machine. The token
         // check above already keeps any other page from triggering it.
         if (route === "/api/pick-folder") {
-          if (!nativePicker || !canPickNatively()) {
+          const guarded = pickerDialog === pickFolder;
+          if (!nativePicker || (guarded && !canPickNatively())) {
             return fail(response, 501, "no_native_picker", "this system has no folder dialog: type the path instead");
           }
           try {
-            const picked = await pickFolder();
+            const picked = await pickerDialog();
             if (picked === null) return json(response, 200, { cancelled: true, path: null });
             return json(response, 200, { cancelled: false, path: picked });
           } catch (error) {
