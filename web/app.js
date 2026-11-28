@@ -107,12 +107,40 @@ async function api(path, options = {}) {
   return body;
 }
 
-function showToast(text, undoable) {
+function showToast(text, undoable, kind = null) {
   el.toastText.textContent = text;
   el.toastUndo.classList.toggle("hidden", !undoable || state.lastDeleted === null);
-  el.toast.classList.remove("hidden");
+  el.toast.classList.remove("hidden", "ok", "err");
+  if (kind !== null) el.toast.classList.add(kind);
   if (showToast.timer) clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => el.toast.classList.add("hidden"), undoable ? 12000 : 5000);
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Finds the DOM rows for these items by walking the rendered rows, not by
+ * building a selector: file names can contain quotes and backslashes, and a
+ * crafted selector would silently match the wrong row.
+ */
+function rowsFor(items) {
+  const keys = new Set(items.map((item) => selectionKey(item.groupId, item.name)));
+  return [...el.groups.querySelectorAll(".file")].filter((row) => keys.has(row.dataset.key));
+}
+
+/** Puts the rows into the "working on it" state so a slow disk never looks stuck. */
+function markPending(items) {
+  for (const row of rowsFor(items)) row.classList.add("deleting");
+}
+
+/** Plays the leaving animation and resolves once it has finished. */
+async function animateRowsAway(items) {
+  const rows = rowsFor(items);
+  for (const row of rows) {
+    row.classList.remove("deleting");
+    row.classList.add("removing");
+  }
+  if (rows.length > 0) await wait(240);
 }
 
 // ---------------------------------------------------------------------- views
@@ -141,6 +169,12 @@ function renderCounters() {
   for (const entry of entries) {
     const node = document.createElement("div");
     node.className = `counter ${entry.cls ?? ""}`;
+    // A value that just changed gets a short highlight, so the effect of an
+    // action is visible in the header and not only where the file was.
+    if (previousCounters.has(entry.label) && previousCounters.get(entry.label) !== entry.value) {
+      node.classList.add("bump");
+    }
+    previousCounters.set(entry.label, entry.value);
     node.innerHTML = "<b></b><span></span>";
     node.querySelector("b").textContent = entry.value;
     node.querySelector("span").textContent = entry.label;
@@ -149,6 +183,8 @@ function renderCounters() {
   el.emptyTrash.disabled = stats.trashed === 0;
   el.emptyTrash.textContent = stats.trashed === 0 ? "Trash empty" : `Empty trash (${gb(stats.trashedBytes)})`;
 }
+
+const previousCounters = new Map();
 
 function renderMenu() {
   el.folderName.textContent = state.root === null ? "Choose…" : baseName(state.root);
@@ -368,6 +404,7 @@ function buildGroup(group) {
     const row = document.createElement("div");
     row.className = "file";
     const key = selectionKey(group.id, member.name);
+    row.dataset.key = key;
 
     const check = document.createElement("input");
     check.type = "checkbox";
@@ -514,11 +551,17 @@ async function deleteMember(group, member, button, permanent) {
     if (!confirmed) return;
   }
   button.disabled = true;
+  const label = button.textContent;
+  button.textContent = permanent ? "Deleting…" : "Trashing…";
+  markPending([{ groupId: group.id, name: member.name }]);
   try {
     const result = await api("/api/delete", {
       method: "POST",
       body: JSON.stringify({ groupId: group.id, name: member.name, permanent }),
     });
+    // The row leaves with an animation before the list is rebuilt, so the result
+    // is visible instead of the file simply vanishing between two frames.
+    await animateRowsAway([{ groupId: group.id, name: member.name }]);
     state.lastDeleted = result.undone ?? null;
     state.groups = result.groups;
     state.stats = result.stats;
@@ -528,11 +571,14 @@ async function deleteMember(group, member, button, permanent) {
         ? `Deleted ${member.name} for good (${mb(member.size)} freed).${settledNote}`
         : `Moved ${member.name} to the trash.${settledNote}`,
       !permanent,
+      "ok",
     );
     renderAll();
   } catch (error) {
-    showToast(`Could not delete: ${error.message}`, false);
+    renderDuplicates();
     button.disabled = false;
+    button.textContent = label;
+    showToast(`Could not delete: ${error.message}`, false, "err");
   }
 }
 
@@ -568,7 +614,7 @@ async function emptyTrash() {
     const result = await api("/api/empty-trash", { method: "POST", body: "{}" });
     state.stats = result.stats;
     state.lastDeleted = null;
-    showToast(`Freed ${gb(result.freed)} (${result.removed} files).`, false);
+    showToast(`Freed ${gb(result.freed)} — ${result.removed} file(s) gone for good.`, false, "ok");
     renderAll();
   } catch (error) {
     showToast(`Could not empty the trash: ${error.message}`, false);
@@ -1221,21 +1267,28 @@ async function bulkDelete(permanent) {
   });
   if (!confirmed) return;
 
+  markPending(items);
   try {
     const result = await api("/api/delete-bulk", {
       method: "POST",
       body: JSON.stringify({ items, permanent }),
     });
+    await animateRowsAway(items);
     state.groups = result.groups;
     state.stats = result.stats;
     selection.clear();
     const freedNote = permanent ? ` ${mb(result.freed)} freed.` : "";
     const failNote = result.failed > 0 ? ` ${result.failed} could not be removed.` : "";
-    showToast(`${result.removed} file(s) ${permanent ? "deleted" : "trashed"}.${freedNote}${failNote}`, false);
+    showToast(
+      `${result.removed} file(s) ${permanent ? "deleted" : "moved to the trash"}.${freedNote}${failNote}`,
+      false,
+      result.failed > 0 ? "err" : "ok",
+    );
     renderAll();
     renderBulkBar();
   } catch (error) {
-    showToast(`Bulk action failed: ${error.message}`, false);
+    renderDuplicates();
+    showToast(`Bulk action failed: ${error.message}`, false, "err");
   }
 }
 
