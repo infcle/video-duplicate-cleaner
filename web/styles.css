@@ -784,3 +784,5 @@ video:not([poster]) { background: linear-gradient(135deg, #141416, #1c1c20); }
   .activity-fill { transition: none; }
   .activity-fill.indeterminate { animation: none; width: 100% !important; opacity: 0.5; }
 }
+
+button.small { padding: 0.28rem 0.55rem; font-size: var(--text-xs); }

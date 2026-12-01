@@ -173,3 +173,73 @@ export async function settleGroup(root, state, group) {
   state.groups = state.groups.filter((entry) => entry.id !== group.id);
   return { groupId: group.id, name: member.name, returned: moved };
 }
+
+// ---------------------------------------------------------------- exclusions
+
+/**
+ * Files the user marked as "not a duplicate". Remembered so a later scan does
+ * not put them back into the same group: nothing is more annoying than deciding
+ * the same question twice.
+ *
+ * Two kinds of record:
+ *   - `files`:  one file, matched by name+size+mtime
+ *   - `groups`: a whole group, matched by its sorted names or, for identical
+ *               copies, by the SHA-256 they share, which survives a rename
+ */
+export function emptyExclusions() {
+  return { files: [], groups: [] };
+}
+
+function namesKey(names) {
+  return [...names].sort().join("\u0000");
+}
+
+export function groupNamesKey(group) {
+  return namesKey(group.members.map((member) => member.name));
+}
+
+/** True when this group, or every one of its members, was already rejected. */
+export function isExcludedGroup(group, exclusions) {
+  if (exclusions === undefined || exclusions === null) return false;
+  const groups = exclusions.groups ?? [];
+  const files = exclusions.files ?? [];
+
+  const key = groupNamesKey(group);
+  if (groups.some((entry) => Array.isArray(entry.names) && namesKey(entry.names) === key)) return true;
+  if (group.sha256 && groups.some((entry) => entry.sha256 === group.sha256)) return true;
+
+  if (files.length === 0) return false;
+  const excludedNames = new Set(files.map((entry) => entry.name));
+  return group.members.length > 0 && group.members.every((member) => excludedNames.has(member.name));
+}
+
+/** Removes the rejected groups from an analysis without touching anything else. */
+export function filterExcludedAnalysis(analysis, exclusions) {
+  if (exclusions === undefined || exclusions === null) return analysis;
+  const groups = (analysis.groups ?? []).filter((group) => !isExcludedGroup(group, exclusions));
+  return { ...analysis, groups };
+}
+
+/** Records a whole group as rejected. */
+export function excludeGroup(state, group) {
+  state.excluded = state.excluded ?? emptyExclusions();
+  state.excluded.groups.push({
+    kind: group.kind,
+    sha256: group.sha256 ?? null,
+    names: group.members.map((member) => member.name).sort(),
+    at: new Date().toISOString(),
+  });
+  return state.excluded;
+}
+
+/** Records a single file as rejected. */
+export function excludeFile(state, member) {
+  state.excluded = state.excluded ?? emptyExclusions();
+  state.excluded.files.push({
+    name: member.name,
+    size: member.size ?? null,
+    mtimeMs: member.mtimeMs ?? null,
+    at: new Date().toISOString(),
+  });
+  return state.excluded;
+}

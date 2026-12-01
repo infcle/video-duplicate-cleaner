@@ -22,7 +22,7 @@ import { classifyRoot, normaliseTag, tagUniverse } from "./classify-job.mjs";
 import { analyze } from "./dedup.mjs";
 import { statePaths, VIDEO_EXTENSIONS } from "./inventory.mjs";
 import { probeVideo } from "./mp4.mjs";
-import { memberPath, organize, readState, settleGroup, trashPath, writeState } from "./organize.mjs";
+import { memberPath, organize, readState, settleGroup, trashPath, writeState, excludeFile, excludeGroup, emptyExclusions, filterExcludedAnalysis } from "./organize.mjs";
 import { canPickNatively, pickFolder } from "./native-picker.mjs";
 import { resolveInside, UnsafePathError } from "./paths.mjs";
 
@@ -281,7 +281,10 @@ export async function startServer({
           scan.elapsedMs = Date.now() - Date.parse(scan.startedAt);
         },
       );
-      await organize(target, analysis, {
+      // Anything the user already ruled out stays out on every later scan.
+      const before = await readState(target);
+      const filtered = filterExcludedAnalysis(analysis, before.excluded);
+      await organize(target, filtered, {
         apply: true,
         onProgress: ({ phase, done, total }) => {
           scan.phase = phase;
@@ -468,7 +471,14 @@ export async function startServer({
           ...group,
           members: group.members.map((member) => ({ ...member, path: memberPath(session.root, group, member) })),
         }));
-        return json(response, 200, { root: session.root, stats: statsOf(state), groups, trash: state.trash, scan });
+        return json(response, 200, {
+          root: session.root,
+          stats: statsOf(state),
+          groups,
+          trash: state.trash,
+          scan,
+          exclusions: { files: state.excluded?.files?.length ?? 0, groups: state.excluded?.groups?.length ?? 0 },
+        });
       }
 
       if (route === "/api/scan" && request.method === "GET") {
@@ -564,7 +574,15 @@ export async function startServer({
           session.root = target;
           const recentRoots = await rememberRoot(target);
           const state = await readState(target);
-          return json(response, 200, { root: target, recentRoots, stats: statsOf(state), groups: state.groups, trash: state.trash, scan });
+          return json(response, 200, {
+            root: target,
+            recentRoots,
+            stats: statsOf(state),
+            groups: state.groups,
+            trash: state.trash,
+            scan,
+            exclusions: { files: state.excluded?.files?.length ?? 0, groups: state.excluded?.groups?.length ?? 0 },
+          });
         }
 
         // -------------------------------------------------------------- scan
@@ -657,6 +675,63 @@ export async function startServer({
           if (!Array.isArray(body.rules)) return fail(response, 400, "bad_rules", "rules must be an array");
           const saved = await saveRules(activeRoot, body.rules);
           return json(response, 200, { rules: saved, custom: true });
+        }
+
+        // -------------------------------------------------------- exclusions
+        // "These are not duplicates" is a decision worth keeping: the files go
+        // back to the media folder and a later scan does not ask again.
+        if (route === "/api/exclude") {
+          const body = await readJsonBody(request);
+          const state = await readState(activeRoot);
+          const group = state.groups.find((entry) => entry.id === body.groupId);
+          if (!group) return fail(response, 404, "no_group", `unknown group ${body.groupId}`);
+
+          const returnToRoot = async (member) => {
+            const from = memberPath(activeRoot, group, member);
+            const to = join(activeRoot, member.name);
+            if (!existsSync(from)) return;
+            stopStreamsFor(from);
+            if (existsSync(to)) return; // never overwrite a file already in the folder
+            await rename(from, to);
+          };
+
+          let settled = null;
+          let excludedName = null;
+
+          if (typeof body.name === "string" && body.name !== "") {
+            const member = group.members.find((entry) => entry.name === body.name);
+            if (!member) return fail(response, 404, "no_member", `unknown member ${body.name}`);
+            await returnToRoot(member);
+            excludeFile(state, member);
+            excludedName = member.name;
+            group.members = group.members.filter((candidate) => candidate.name !== member.name);
+            if (group.members.length === 1) settled = await settleGroup(activeRoot, state, group);
+            else if (group.members.length === 0) state.groups = state.groups.filter((entry) => entry.id !== group.id);
+          } else {
+            for (const member of group.members) await returnToRoot(member);
+            excludeGroup(state, group);
+            state.groups = state.groups.filter((entry) => entry.id !== group.id);
+          }
+
+          state.updatedAt = new Date().toISOString();
+          await writeState(activeRoot, state);
+          return json(response, 200, {
+            excluded: excludedName,
+            groupId: group.id,
+            settled,
+            stats: statsOf(state),
+            groups: state.groups,
+            exclusions: { files: state.excluded?.files?.length ?? 0, groups: state.excluded?.groups?.length ?? 0 },
+          });
+        }
+
+        // Restores every rejected decision, so nothing is ever permanent.
+        if (route === "/api/exclude/clear") {
+          const state = await readState(activeRoot);
+          state.excluded = emptyExclusions();
+          state.updatedAt = new Date().toISOString();
+          await writeState(activeRoot, state);
+          return json(response, 200, { cleared: true, exclusions: { files: 0, groups: 0 } });
         }
 
         // ------------------------------------------------------------ delete

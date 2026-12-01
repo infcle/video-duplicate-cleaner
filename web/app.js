@@ -25,6 +25,7 @@ const state = {
   filter: "",
   kind: "",
   lastDeleted: null,
+  exclusions: { files: 0, groups: 0 },
   view: "dashboard",
 };
 
@@ -370,7 +371,13 @@ function buildGroup(group) {
   const tag = document.createElement("span");
   tag.className = `tag ${group.kind}`;
   tag.textContent = group.kind === "identical" ? "byte-identical" : "near duplicate";
-  title.append(tag);
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "ghost small";
+  dismiss.textContent = "Not duplicates";
+  dismiss.title = "Return every copy to the folder and never group these again";
+  dismiss.addEventListener("click", () => excludeGroupAction(group, dismiss));
+  title.append(tag, dismiss);
 
   const evidence = document.createElement("p");
   evidence.className = "evidence";
@@ -468,13 +475,20 @@ function buildGroup(group) {
     trash.textContent = "Trash";
     trash.title = "Move this file to the trash. You can undo it.";
     trash.addEventListener("click", () => deleteMember(group, member, trash, false));
+    const notDup = document.createElement("button");
+    notDup.type = "button";
+    notDup.className = "ghost";
+    notDup.textContent = "Not a dup";
+    notDup.title = "This file is not a duplicate: send it back to the folder and stop asking about it";
+    notDup.addEventListener("click", () => excludeMember(group, member, notDup));
+
     const purge = document.createElement("button");
     purge.type = "button";
     purge.className = "danger";
     purge.textContent = "Delete";
     purge.title = "Delete this file permanently. This cannot be undone.";
     purge.addEventListener("click", () => deleteMember(group, member, purge, true));
-    actions.append(trash, purge);
+    actions.append(notDup, trash, purge);
 
     row.append(check, main, actions);
     files.append(row);
@@ -1071,6 +1085,7 @@ function renderAll() {
   renderActivity();
   renderCounters();
   renderDashboard();
+  renderExclusions();
   renderDuplicates();
   renderClassification();
 }
@@ -1082,6 +1097,7 @@ async function refresh() {
   state.startingPoints = session.startingPoints ?? [];
   state.groups = data.groups ?? [];
   state.stats = data.stats ?? null;
+  state.exclusions = data.exclusions ?? state.exclusions;
   state.scan = session.scan ?? data.scan ?? null;
   renderAll();
   if (state.scan?.running) pollScan();
@@ -1688,4 +1704,104 @@ function renderActivity() {
   }
 
   text.innerHTML = parts.join(" · ");
+}
+
+// ---------------------------------------------------------------- exclusions
+
+async function excludeMember(group, member, button) {
+  const confirmed = await vdcConfirm({
+    title: "Not a duplicate?",
+    message: member.name,
+    details: [
+      "The file goes back to the media folder, untouched.",
+      "Future scans will not put it in this group again.",
+      "Nothing is deleted. You can restore all decisions later.",
+    ],
+    confirmLabel: "It is not a duplicate",
+  });
+  if (!confirmed) return;
+
+  button.disabled = true;
+  try {
+    const result = await api("/api/exclude", {
+      method: "POST",
+      body: JSON.stringify({ groupId: group.id, name: member.name }),
+    });
+    await animateRowsAway([{ groupId: group.id, name: member.name }]);
+    state.groups = result.groups;
+    state.stats = result.stats;
+    state.exclusions = result.exclusions;
+    showToast(`${member.name} returned to the folder and will not be compared again.`, false, "ok");
+    renderAll();
+  } catch (error) {
+    button.disabled = false;
+    showToast(`Could not exclude: ${error.message}`, false, "err");
+  }
+}
+
+async function excludeGroupAction(group, button) {
+  const confirmed = await vdcConfirm({
+    title: "These are not duplicates?",
+    message: `${group.members.length} files in ${group.id}.`,
+    details: [
+      "Every copy goes back to the media folder, untouched.",
+      `Future scans will not group these ${group.members.length} files together again.`,
+      "Nothing is deleted.",
+    ],
+    confirmLabel: "Not duplicates",
+  });
+  if (!confirmed) return;
+
+  button.disabled = true;
+  try {
+    const result = await api("/api/exclude", { method: "POST", body: JSON.stringify({ groupId: group.id }) });
+    state.groups = result.groups;
+    state.stats = result.stats;
+    state.exclusions = result.exclusions;
+    showToast(`${group.id} dismissed: ${group.members.length} files back in the folder.`, false, "ok");
+    renderAll();
+  } catch (error) {
+    button.disabled = false;
+    showToast(`Could not dismiss: ${error.message}`, false, "err");
+  }
+}
+
+async function restoreExclusions() {
+  const confirmed = await vdcConfirm({
+    title: "Restore all decisions?",
+    message: "Files you marked as not duplicates will be compared again on the next scan.",
+    details: ["Nothing is moved or deleted now.", "It only clears what the tool remembers."],
+    confirmLabel: "Restore",
+  });
+  if (!confirmed) return;
+  try {
+    await api("/api/exclude/clear", { method: "POST", body: "{}" });
+    state.exclusions = { files: 0, groups: 0 };
+    showToast("Decisions cleared. Run a scan to compare those files again.", false, "ok");
+    renderAll();
+  } catch (error) {
+    showToast(`Could not clear: ${error.message}`, false, "err");
+  }
+}
+
+// A short line in the dashboard says how many questions were already answered,
+// with a way back, so a decision is never a trap.
+function renderExclusions() {
+  const slot = $("exclusions-line");
+  if (slot === null) return;
+  const exclusions = state.exclusions ?? { files: 0, groups: 0 };
+  const total = (exclusions.files ?? 0) + (exclusions.groups ?? 0);
+  slot.innerHTML = "";
+  if (total === 0) {
+    slot.textContent = "Nothing marked as “not a duplicate” yet.";
+    return;
+  }
+  const text = document.createElement("span");
+  text.textContent = `${exclusions.files ?? 0} file(s) and ${exclusions.groups ?? 0} group(s) marked as not duplicates. `;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost small";
+  button.textContent = "Restore all";
+  button.addEventListener("click", restoreExclusions);
+  slot.append(text, button);
 }
